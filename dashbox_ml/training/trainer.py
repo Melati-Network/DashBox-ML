@@ -77,8 +77,35 @@ class Trainer:
         logger.info(f"Auto-selected {len(features)} features for {self.model_name}")
         return features
 
-    def prepare_data(self, df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series, List[str]]:
-        """Return feature matrix X, target y, and feature names."""
+    def fit_imputation(self, df: pd.DataFrame) -> None:
+        """Compute median imputation values from training data.
+        
+        Must be called once before training/testing to avoid leakage.
+        """
+        features = self._select_features(df)
+        X = df[features].copy()
+        self.imputation_values = {}
+        for col in X.columns:
+            if X[col].isna().any():
+                median_val = X[col].median()
+                self.imputation_values[col] = float(median_val)
+
+    def transform_imputation(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Apply stored imputation values to a DataFrame."""
+        df = df.copy()
+        for col in df.columns:
+            if col in self.imputation_values and df[col].isna().any():
+                df[col] = df[col].fillna(self.imputation_values[col])
+        return df
+
+    def prepare_data(self, df: pd.DataFrame, fit: bool = False) -> Tuple[pd.DataFrame, pd.Series, List[str]]:
+        """Return feature matrix X, target y, and feature names.
+        
+        Args:
+            df: Input DataFrame
+            fit: If True, fit label encoder (for multiclass) on this data.
+                 Imputation values must already be set via fit_imputation().
+        """
         df = df.copy()
         # Filter rows with valid target
         df = df[df[self.target_col].notna()].copy()
@@ -90,19 +117,15 @@ class Trainer:
         y = df[self.target_col].copy()
 
         # Encode multiclass labels if needed
-        if self.model_type == "multiclass":
+        if fit and self.model_type == "multiclass":
             self.label_encoder = LabelEncoder()
             y = pd.Series(self.label_encoder.fit_transform(y), index=y.index)
             logger.info(f"{self.model_name}: encoded {len(self.label_encoder.classes_)} classes")
+        elif self.model_type == "multiclass" and self.label_encoder is not None:
+            y = pd.Series(self.label_encoder.transform(y), index=y.index)
 
-        # Fill NaNs in features with median (simple imputation for baseline)
-        # Store values for inference consistency
-        self.imputation_values = {}
-        for col in X.columns:
-            if X[col].isna().any():
-                median_val = X[col].median()
-                X[col] = X[col].fillna(median_val)
-                self.imputation_values[col] = float(median_val)
+        # Apply imputation using pre-computed values
+        X = self.transform_imputation(X)
 
         return X, y, features
 
@@ -113,9 +136,9 @@ class Trainer:
     ) -> Tuple[pd.DataFrame, pd.DataFrame]:
         """Split data chronologically by timestamp."""
         df = df.sort_values("timestamp").reset_index(drop=True)
-        split_idx = int(len(df) * split_ratio)
-        train_df = df.iloc[:split_idx]
-        test_df = df.iloc[split_idx:]
+        split_ts = df["timestamp"].quantile(split_ratio)
+        train_df = df[df["timestamp"] <= split_ts]
+        test_df = df[df["timestamp"] > split_ts]
         logger.info(
             f"Time split: train={len(train_df):,} ({train_df['timestamp'].min()} -> {train_df['timestamp'].max()}), "
             f"test={len(test_df):,} ({test_df['timestamp'].min()} -> {test_df['timestamp'].max()})"
@@ -202,11 +225,6 @@ class Trainer:
             train_df, test_df = self.time_split(df, split_ratio=0.7)
             return [(train_df, test_df)]
 
-        if len(splits) == 1:
-            logger.info("Only 1 walk-forward fold possible — falling back to single time split for cleaner metrics")
-            train_df, test_df = self.time_split(df, split_ratio=0.7)
-            return [(train_df, test_df)]
-
         logger.info(f"Walk-forward active: {len(splits)} fold(s)")
         return splits
 
@@ -231,6 +249,10 @@ class Trainer:
             splits = [self.time_split(df, split_ratio=split_ratio)]
         else:
             raise ValueError(f"Unknown cv_strategy: {cv_strategy}")
+
+        # Fit imputation once on all training data to avoid per-split leakage
+        all_train = pd.concat([train_df for train_df, _ in splits]).drop_duplicates()
+        self.fit_imputation(all_train)
 
         all_metrics = []
         best_test_metric = -float("inf")
@@ -259,11 +281,13 @@ class Trainer:
         # If multiple folds, retrain final model on all data with a validation holdout
         if len(splits) > 1:
             logger.info("Retraining final model on full dataset with validation holdout")
-            # Reserve last 10% as validation for early stopping
+            # Reserve last 10% by time as validation for early stopping
             df = df.sort_values("timestamp").reset_index(drop=True)
-            val_idx = int(len(df) * 0.9)
-            train_full = df.iloc[:val_idx]
-            val_full = df.iloc[val_idx:]
+            val_ts = df["timestamp"].quantile(0.9)
+            train_full = df[df["timestamp"] <= val_ts]
+            val_full = df[df["timestamp"] > val_ts]
+            # Recompute imputation on full data for final model
+            self.fit_imputation(df)
             full_metrics = self.train(train_full, val_full)
             aggregate["final_train_metrics"] = full_metrics
 
@@ -308,10 +332,14 @@ class Trainer:
         test_df: Optional[pd.DataFrame] = None,
     ) -> Dict:
         """Train the model and return metrics."""
-        X_train, y_train, features = self.prepare_data(train_df)
+        # Backward compat: fit imputation if not already done
+        if not self.imputation_values:
+            self.fit_imputation(train_df)
+
+        X_train, y_train, features = self.prepare_data(train_df, fit=True)
 
         if test_df is not None and not test_df.empty:
-            X_test, y_test, _ = self.prepare_data(test_df)
+            X_test, y_test, _ = self.prepare_data(test_df, fit=False)
         else:
             X_test, y_test = None, None
 

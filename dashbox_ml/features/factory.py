@@ -249,10 +249,10 @@ class FeatureFactory:
         window: str,
         agg: str = "mean",
     ) -> pd.DataFrame:
-        """Compute a rolling feature within each (city, bin) group.
+        """Compute a time-based rolling feature within each (city, bin) group.
         
-        For baseline v1, we use count-based rolling (fast, C-optimized)
-        rather than time-based rolling (slow in pure Python).
+        Uses pandas time-based rolling on DatetimeIndex for consistent
+        window duration regardless of tick frequency.
         
         agg options: mean, std, slope, diff, diff_velocity
         """
@@ -260,31 +260,29 @@ class FeatureFactory:
             df[out_col] = np.nan
             return df
 
-        # Map time window to approximate observation count
-        # Typical tick frequency varies, but ~10 obs per hour is reasonable
-        window_map = {"1h": 10, "2h": 20, "3h": 30, "6h": 60}
-        n_obs = window_map.get(window, 20)
+        # Use window string directly (e.g. "1h") — pandas time-based rolling accepts this
+        time_window = window
 
         results = []
 
         for (city, bin_val), group in df.groupby(["city", "bin"]):
             group = group.sort_values("timestamp")
-            vals = group[col].astype(float)
+            ts_index = pd.DatetimeIndex(group["timestamp"])
+            vals = pd.Series(group[col].astype(float).values, index=ts_index)
 
             if agg == "mean":
-                rolled = vals.rolling(window=n_obs, min_periods=2).mean()
+                rolled = vals.rolling(time_window, min_periods=2).mean()
             elif agg == "std":
-                rolled = vals.rolling(window=n_obs, min_periods=2).std()
+                rolled = vals.rolling(time_window, min_periods=2).std()
             elif agg == "slope":
-                # Velocity: diff over last N observations, normalized by time
-                rolled = self._fast_time_slope(vals, group["timestamp"], n_obs)
+                rolled = self._fast_time_slope(vals, ts_index, time_window)
             elif agg == "diff":
-                rolled = vals - vals.shift(n_obs - 1)
+                rolled = self._time_diff(vals, ts_index, time_window)
             elif agg == "diff_velocity":
-                velocity = self._fast_time_slope(vals, group["timestamp"], n_obs)
+                velocity = self._fast_time_slope(vals, ts_index, time_window)
                 rolled = velocity - velocity.shift(1)
             else:
-                rolled = pd.Series(np.nan, index=group.index)
+                rolled = pd.Series(np.nan, index=ts_index)
 
             group[out_col] = rolled.values
             results.append(group)
@@ -292,16 +290,40 @@ class FeatureFactory:
         return pd.concat(results).sort_index()
 
     @staticmethod
-    def _fast_time_slope(values: pd.Series, timestamps: pd.Series, n_obs: int) -> pd.Series:
-        """Fast slope approximation using rolling window of N observations."""
-        # (current - value n_obs ago) / hours_elapsed
-        prev_vals = values.shift(n_obs - 1)
-        prev_ts = timestamps.shift(n_obs - 1)
-        dt_hours = (timestamps - prev_ts).dt.total_seconds() / 3600.0
-        slope = (values - prev_vals) / dt_hours.replace(0, np.nan)
-        # Only valid if we actually have n_obs points
-        valid = (~values.isna()) & (~prev_vals.isna()) & (dt_hours > 0)
-        return slope.where(valid, np.nan)
+    def _fast_time_slope(values: pd.Series, timestamps: pd.DatetimeIndex, time_window: str) -> pd.Series:
+        """Compute slope over a time window using actual elapsed time."""
+        s = pd.Series(values.values, index=timestamps)
+        
+        # Find value at approximately time_window ago using asof lookup
+        shifted_idx = timestamps - pd.Timedelta(time_window)
+        pos = s.index.searchsorted(shifted_idx)
+        pos = np.clip(pos - 1, 0, len(s) - 1)
+        prev_vals = s.iloc[pos].values
+        
+        # Mask out points before the first timestamp
+        mask = shifted_idx >= s.index[0]
+        prev_vals = np.where(mask, prev_vals, np.nan)
+        
+        # Actual elapsed time between current and previous value
+        actual_dt = (timestamps - s.index[pos]).total_seconds() / 3600.0
+        slope = (s.values - prev_vals) / np.where(actual_dt > 0, actual_dt, np.nan)
+        
+        valid = (~np.isnan(s.values)) & (~np.isnan(prev_vals)) & (actual_dt > 0)
+        return pd.Series(np.where(valid, slope, np.nan), index=timestamps)
+
+    @staticmethod
+    def _time_diff(values: pd.Series, timestamps: pd.DatetimeIndex, time_window: str) -> pd.Series:
+        """Compute difference between current and value at approximately t-window."""
+        s = pd.Series(values.values, index=timestamps)
+        shifted_idx = timestamps - pd.Timedelta(time_window)
+        pos = s.index.searchsorted(shifted_idx)
+        pos = np.clip(pos - 1, 0, len(s) - 1)
+        prev_vals = s.iloc[pos].values
+        mask = shifted_idx >= s.index[0]
+        prev_vals = np.where(mask, prev_vals, np.nan)
+        diff = s.values - prev_vals
+        valid = (~np.isnan(s.values)) & (~np.isnan(prev_vals))
+        return pd.Series(np.where(valid, diff, np.nan), index=timestamps)
 
     def save(self, df: pd.DataFrame, output_path: str) -> None:
         """Save featured DataFrame to parquet."""
