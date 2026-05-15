@@ -58,6 +58,7 @@ class Trainer:
         self.model = None
         self.feature_importance = None
         self.label_encoder = None
+        self.imputation_values: Dict[str, float] = {}
 
     def _select_features(self, df: pd.DataFrame) -> List[str]:
         """Auto-select numeric feature columns."""
@@ -95,10 +96,13 @@ class Trainer:
             logger.info(f"{self.model_name}: encoded {len(self.label_encoder.classes_)} classes")
 
         # Fill NaNs in features with median (simple imputation for baseline)
+        # Store values for inference consistency
+        self.imputation_values = {}
         for col in X.columns:
             if X[col].isna().any():
                 median_val = X[col].median()
                 X[col] = X[col].fillna(median_val)
+                self.imputation_values[col] = float(median_val)
 
         return X, y, features
 
@@ -125,19 +129,31 @@ class Trainer:
         test_days: float = 7,
         step_days: float = 7,
         min_train_rows: int = 1000,
+        adaptive_window: bool = True,
+        min_train_days: float = 7,
+        max_train_days: float = 60,
     ) -> List[Tuple[pd.DataFrame, pd.DataFrame]]:
         """Generate walk-forward cross-validation splits.
         
         Returns list of (train_df, test_df) tuples.
+        
+        If adaptive_window=True, train_days is computed as:
+            min(max_train_days, max(min_train_days, data_span - test_days - 1))
+        This ensures WF CV activates as soon as data span exceeds test_days + min_train_days.
         """
         df = df.sort_values("timestamp").reset_index(drop=True)
         min_ts = df["timestamp"].min()
         max_ts = df["timestamp"].max()
         total_span = (max_ts - min_ts).total_seconds() / 86400.0
 
-        if total_span < train_days + test_days:
+        if adaptive_window:
+            train_days = min(max_train_days, max(min_train_days, total_span - test_days - 1))
+            logger.info(f"Adaptive window: data_span={total_span:.1f}d, train_days={train_days:.1f}d, test_days={test_days:.1f}d")
+
+        min_span_needed = train_days + test_days
+        if total_span < min_span_needed:
             logger.warning(
-                f"Data span ({total_span:.1f} days) < train+test ({train_days}+{test_days} days). "
+                f"Data span ({total_span:.1f} days) < required ({min_span_needed:.1f} days = train {train_days:.1f} + test {test_days:.1f}). "
                 f"Falling back to single time split."
             )
             train_df, test_df = self.time_split(df, split_ratio=0.7)
@@ -146,6 +162,7 @@ class Trainer:
         splits = []
         current_start = min_ts
         fold = 0
+        test_periods: List[Tuple[pd.Timestamp, pd.Timestamp]] = []
 
         while True:
             train_end = current_start + pd.Timedelta(days=train_days)
@@ -155,6 +172,10 @@ class Trainer:
                 break
 
             train_mask = (df["timestamp"] >= current_start) & (df["timestamp"] < train_end)
+            # Purge: exclude any data that was in previous test sets
+            for test_start, test_end_prev in test_periods:
+                train_mask = train_mask & ~((df["timestamp"] >= test_start) & (df["timestamp"] < test_end_prev))
+
             test_mask = (df["timestamp"] >= train_end) & (df["timestamp"] < test_end)
 
             train_fold = df[train_mask].copy()
@@ -171,6 +192,7 @@ class Trainer:
                 f"test={len(test_fold):,} ({test_fold['timestamp'].min()} -> {test_fold['timestamp'].max()})"
             )
             splits.append((train_fold, test_fold))
+            test_periods.append((train_end, test_end))
 
             current_start += pd.Timedelta(days=step_days)
             fold += 1
@@ -180,7 +202,12 @@ class Trainer:
             train_df, test_df = self.time_split(df, split_ratio=0.7)
             return [(train_df, test_df)]
 
-        logger.info(f"Generated {len(splits)} walk-forward fold(s)")
+        if len(splits) == 1:
+            logger.info("Only 1 walk-forward fold possible — falling back to single time split for cleaner metrics")
+            train_df, test_df = self.time_split(df, split_ratio=0.7)
+            return [(train_df, test_df)]
+
+        logger.info(f"Walk-forward active: {len(splits)} fold(s)")
         return splits
 
     def train_cv(
@@ -195,6 +222,10 @@ class Trainer:
         """
         if cv_strategy == "walk_forward":
             splits = self.walk_forward_splits(df, **cv_kwargs)
+            if len(splits) > 1:
+                logger.info(f"Walk-forward active: {len(splits)} fold(s)")
+            else:
+                logger.info("Fallback to time-split")
         elif cv_strategy == "time_split":
             split_ratio = cv_kwargs.get("split_ratio", 0.7)
             splits = [self.time_split(df, split_ratio=split_ratio)]
@@ -392,6 +423,12 @@ class Trainer:
             fi_path = out / f"{self.model_name}_feature_importance.csv"
             self.feature_importance.to_csv(fi_path, index=False)
 
+        # Imputation values for inference consistency
+        if self.imputation_values:
+            imp_path = out / f"{self.model_name}_imputation.json"
+            with open(imp_path, "w") as f:
+                json.dump(self.imputation_values, f, indent=2)
+
         logger.info(f"Saved model to {out}")
 
     def load(self, output_dir: str) -> None:
@@ -405,5 +442,11 @@ class Trainer:
         if le_path.exists():
             with open(le_path, "rb") as f:
                 self.label_encoder = pickle.load(f)
+
+        # Load imputation values if exists
+        imp_path = Path(output_dir) / f"{self.model_name}_imputation.json"
+        if imp_path.exists():
+            with open(imp_path, "r") as f:
+                self.imputation_values = json.load(f)
         
         logger.info(f"Loaded model from {model_path}")

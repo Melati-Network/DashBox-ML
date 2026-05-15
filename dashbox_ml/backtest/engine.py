@@ -99,6 +99,7 @@ class BacktestEngine:
         return summary
 
     def save(self, trades_df: pd.DataFrame, summary: Dict, output_path: str) -> None:
+        from datetime import datetime
         out = Path(output_path)
         out.parent.mkdir(parents=True, exist_ok=True)
         trades_df.to_parquet(out, index=False, engine="pyarrow")
@@ -107,4 +108,25 @@ class BacktestEngine:
         with open(summary_path, "w") as f:
             json.dump(summary, f, indent=2)
 
-        logger.info(f"Saved backtest to {out} and {summary_path}")
+        # Also save dated summary for historical tracking
+        dated_summary_path = out.parent / f"backtest_summary_{datetime.now().strftime('%Y%m%d')}.json"
+        dated_summary = {
+            "timestamp": datetime.now().isoformat(),
+            "output_file": str(out),
+            **summary,
+        }
+        with open(dated_summary_path, "w") as f:
+            json.dump(dated_summary, f, indent=2)
+
+        # Emit structured log event
+        logger.info(
+            "Backtest complete",
+            extra={
+                "event_type": "backtest_complete",
+                "metrics": summary,
+                "trades_count": len(trades_df),
+                "summary_file": str(dated_summary_path),
+            }
+        )
+
+        logger.info(f"Saved backtest to {out} and {summary_path} and {dated_summary_path}")

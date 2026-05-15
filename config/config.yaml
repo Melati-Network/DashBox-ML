@@ -184,11 +184,17 @@ training:
   # Time-series CV config
   cv_strategy: "walk_forward"
   
-  # For small data (< 7 days): simple time split
-  min_days_for_rolling: 7
+  # Adaptive window: train window scales with data span
+  # Formula: train_days = min(max_train_days, max(min_train_days, data_span - test_days - 1))
+  # This ensures WF CV activates as soon as data span > test_days + min_train_days
+  adaptive_window: true
+  min_train_days: 7
+  max_train_days: 60
+  
+  # For small data: simple time split (fallback when WF not possible)
   time_split_ratio: 0.7  # 70% train, 30% test for small data
   
-  # For larger data: rolling window
+  # Rolling window defaults (overridden by adaptive_window logic)
   rolling_train_days: 60
   rolling_test_days: 7
   rolling_step_days: 7

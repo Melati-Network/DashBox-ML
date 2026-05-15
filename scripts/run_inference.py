@@ -67,6 +67,15 @@ def main():
         fusion = FusionEngine(config.to_dict())
         decisions = fusion.generate_decisions(df)
 
+        # Save signal breakdown
+        breakdown = fusion.get_last_breakdown()
+        if breakdown:
+            breakdown_path = output_path.parent / "signal_breakdown.json"
+            import json
+            with open(breakdown_path, "w") as f:
+                json.dump(breakdown, f, indent=2)
+            logger.info(f"Saved signal breakdown to {breakdown_path}")
+
     decisions.to_parquet(output_path, index=False)
     logger.info(f"Saved {len(decisions)} decisions to {output_path}")
     print(f"\n[OK] Inference complete: {len(decisions):,} signals -> {output_path}")

@@ -63,6 +63,13 @@ class MultiModelInference:
                     fi_df = pd.read_csv(fi_path)
                     features = fi_df["feature"].tolist()
 
+                # Load imputation values for inference consistency
+                imputation = {}
+                imp_path = pkl_path.parent / f"{name}_imputation.json"
+                if imp_path.exists():
+                    with open(imp_path, "r") as f:
+                        imputation = json.load(f)
+
                 # Determine model type from registry or inference
                 model_type = entry.get("model_type", "unknown")
                 if model_type == "unknown":
@@ -79,6 +86,7 @@ class MultiModelInference:
                     "features": features,
                     "label_encoder": le,
                     "model_type": model_type,
+                    "imputation": imputation,
                     "meta": entry,
                 }
                 logger.info(f"Loaded model {name} ({model_type}) with {len(features)} features from {pkl_path}")
@@ -109,7 +117,17 @@ class MultiModelInference:
             for f in missing:
                 df[f] = 0.0
 
-        X = df[features].fillna(0)
+        # Impute NaNs using training median values (fallback to 0)
+        X = df[features].copy()
+        imputation = bundle.get("imputation", {})
+        for col in X.columns:
+            if X[col].isna().any():
+                fill_val = imputation.get(col, 0.0)
+                X[col] = X[col].fillna(fill_val)
+                if col in imputation:
+                    logger.debug(f"{name}: imputed {col} with training median {fill_val}")
+                else:
+                    logger.warning(f"{name}: no imputation value for {col}, using 0")
 
         if model_type == "regression":
             preds = model.predict(X)

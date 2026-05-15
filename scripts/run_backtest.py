@@ -42,12 +42,30 @@ def main():
         df = df.merge(labels[available_cols], on=["timestamp", "city", "bin"], how="left")
         logger.info(f"Merged labels from {labels_path}")
 
-    # Filter to test set only (out-of-sample) for honest backtest
-    split_ratio = config.get("training", {}).get("time_split_ratio", 0.7)
+    # Determine out-of-sample period
+    # If walk-forward CV was active, backtest on the LAST test fold only
+    # If time-split fallback, backtest on the test split
     df = df.sort_values("timestamp").reset_index(drop=True)
-    split_idx = int(len(df) * split_ratio)
-    test_df = df.iloc[split_idx:].copy()
-    logger.info(f"Backtesting on test set only: {len(test_df):,} rows (from {test_df['timestamp'].min()})")
+    training_cfg = config.get("training", {})
+    adaptive = training_cfg.get("adaptive_window", True)
+    test_days = training_cfg.get("rolling_test_days", 7)
+    min_train_days = training_cfg.get("min_train_days", 7)
+    split_ratio = training_cfg.get("time_split_ratio", 0.7)
+
+    min_ts = df["timestamp"].min()
+    max_ts = df["timestamp"].max()
+    data_span_days = (max_ts - min_ts).total_seconds() / 86400.0
+
+    if adaptive and data_span_days > (test_days + min_train_days):
+        # WF CV was active: backtest on last test fold (last test_days)
+        oos_start = max_ts - pd.Timedelta(days=test_days)
+        test_df = df[df["timestamp"] >= oos_start].copy()
+        logger.info(f"Backtesting on last WF CV test fold: {len(test_df):,} rows ({test_df['timestamp'].min()} -> {test_df['timestamp'].max()})")
+    else:
+        # Time-split fallback
+        split_idx = int(len(df) * split_ratio)
+        test_df = df.iloc[split_idx:].copy()
+        logger.info(f"Backtesting on time-split test set: {len(test_df):,} rows ({test_df['timestamp'].min()} -> {test_df['timestamp'].max()})")
 
     bt_config = config.get("backtest", {})
     engine = BacktestEngine(

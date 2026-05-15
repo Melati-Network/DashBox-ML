@@ -75,26 +75,24 @@ class MultiTrainer:
         Supports:
         - Global models (single model for all cities)
         - Per-city models (separate model per city)
-        - Walk-forward CV when data span is sufficient
+        - Walk-forward CV with adaptive window
         """
         enabled = self._get_enabled_models()
         logger.info(f"Training {len(enabled)} models: {enabled}")
 
         model_scope = self.training_config.get("model_scope", "global")
         cv_strategy = self.training_config.get("cv_strategy", "time_split")
-        min_days_for_rolling = self.training_config.get("min_days_for_rolling", 7)
 
         if model_scope == "per_city":
-            return self._train_per_city(df, enabled, cv_strategy, min_days_for_rolling)
+            return self._train_per_city(df, enabled, cv_strategy)
         else:
-            return self._train_global(df, enabled, cv_strategy, min_days_for_rolling)
+            return self._train_global(df, enabled, cv_strategy)
 
     def _train_global(
         self,
         df: pd.DataFrame,
         enabled: List[str],
         cv_strategy: str,
-        min_days_for_rolling: int,
     ) -> List[Dict]:
         """Train global models on all cities combined."""
         models_dir = Path(self.config.get("paths", {}).get("models", "models")) / self.models_config.get("baseline_dir", "baseline_v1")
@@ -109,7 +107,7 @@ class MultiTrainer:
             logger.info(f"{'='*60}")
 
             try:
-                metrics = self._train_single(trainer, df, model_key, cv_strategy, min_days_for_rolling)
+                metrics = self._train_single(trainer, df, model_key, cv_strategy)
                 if metrics is None:
                     continue
 
@@ -129,7 +127,6 @@ class MultiTrainer:
         df: pd.DataFrame,
         enabled: List[str],
         cv_strategy: str,
-        min_days_for_rolling: int,
     ) -> List[Dict]:
         """Train separate models for each city."""
         base_models_dir = Path(self.config.get("paths", {}).get("models", "models")) / self.models_config.get("baseline_dir", "baseline_v1")
@@ -153,7 +150,7 @@ class MultiTrainer:
                 logger.info(f"{'='*60}")
 
                 try:
-                    metrics = self._train_single(trainer, city_df, model_key, cv_strategy, min_days_for_rolling)
+                    metrics = self._train_single(trainer, city_df, model_key, cv_strategy)
                     if metrics is None:
                         continue
 
@@ -174,7 +171,6 @@ class MultiTrainer:
         df: pd.DataFrame,
         model_key: str,
         cv_strategy: str,
-        min_days_for_rolling: int,
     ) -> Optional[Dict]:
         """Train a single model with appropriate CV strategy."""
         valid_df = df[df[trainer.target_col].notna()].copy()
@@ -189,19 +185,21 @@ class MultiTrainer:
             logger.warning(f"Skipping {model_key}: only {len(valid_df)} valid rows")
             return None
 
-        # Choose CV strategy based on data span
-        use_walk_forward = cv_strategy == "walk_forward" and n_days >= min_days_for_rolling
+        # Walk-forward config
+        use_walk_forward = cv_strategy == "walk_forward"
+        adaptive = self.training_config.get("adaptive_window", True)
 
         if use_walk_forward:
             wf_kwargs = {
                 "train_days": self.training_config.get("rolling_train_days", 60),
                 "test_days": self.training_config.get("rolling_test_days", 7),
                 "step_days": self.training_config.get("rolling_step_days", 7),
+                "adaptive_window": adaptive,
+                "min_train_days": self.training_config.get("min_train_days", 7),
+                "max_train_days": self.training_config.get("max_train_days", 60),
             }
             metrics = trainer.train_cv(valid_df, cv_strategy="walk_forward", **wf_kwargs)
         else:
-            if cv_strategy == "walk_forward":
-                logger.info(f"Data span {n_days} days < {min_days_for_rolling}, falling back to time split")
             split_ratio = self.training_config.get("time_split_ratio", 0.7)
             metrics = trainer.train_cv(valid_df, cv_strategy="time_split", split_ratio=split_ratio)
 
