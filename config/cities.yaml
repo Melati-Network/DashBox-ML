@@ -1,0 +1,213 @@
+# 51 Cities — DashBox Weather Markets
+# Tier classification: premier = high bot density, rich tick data
+
+cities:
+  amsterdam:
+    tier: secondary
+    timezone: "Europe/Amsterdam"
+  ankara:
+    tier: secondary
+    timezone: "Europe/Istanbul"
+  atlanta:
+    tier: secondary
+    timezone: "America/New_York"
+  austin:
+    tier: secondary
+    timezone: "America/Chicago"
+  beijing:
+    tier: secondary
+    timezone: "Asia/Shanghai"
+  buenos-aires:
+    tier: secondary
+    timezone: "America/Argentina/Buenos_Aires"
+  busan:
+    tier: secondary
+    timezone: "Asia/Seoul"
+  cape-town:
+    tier: secondary
+    timezone: "Africa/Johannesburg"
+  chengdu:
+    tier: secondary
+    timezone: "Asia/Shanghai"
+  chicago:
+    tier: premier
+    timezone: "America/Chicago"
+  chongqing:
+    tier: secondary
+    timezone: "Asia/Shanghai"
+  dallas:
+    tier: secondary
+    timezone: "America/Chicago"
+  denver:
+    tier: secondary
+    timezone: "America/Denver"
+  guangzhou:
+    tier: secondary
+    timezone: "Asia/Shanghai"
+  helsinki:
+    tier: secondary
+    timezone: "Europe/Helsinki"
+  hong-kong:
+    tier: secondary
+    timezone: "Asia/Hong_Kong"
+  houston:
+    tier: secondary
+    timezone: "America/Chicago"
+  istanbul:
+    tier: secondary
+    timezone: "Europe/Istanbul"
+  jakarta:
+    tier: secondary
+    timezone: "Asia/Jakarta"
+  jeddah:
+    tier: secondary
+    timezone: "Asia/Riyadh"
+  karachi:
+    tier: secondary
+    timezone: "Asia/Karachi"
+  kuala-lumpur:
+    tier: secondary
+    timezone: "Asia/Kuala_Lumpur"
+  lagos:
+    tier: secondary
+    timezone: "Africa/Lagos"
+  london:
+    tier: premier
+    timezone: "Europe/London"
+  los-angeles:
+    tier: secondary
+    timezone: "America/Los_Angeles"
+  lucknow:
+    tier: secondary
+    timezone: "Asia/Kolkata"
+  madrid:
+    tier: secondary
+    timezone: "Europe/Madrid"
+  manila:
+    tier: secondary
+    timezone: "Asia/Manila"
+  mexico-city:
+    tier: secondary
+    timezone: "America/Mexico_City"
+  miami:
+    tier: secondary
+    timezone: "America/New_York"
+  milan:
+    tier: secondary
+    timezone: "Europe/Rome"
+  moscow:
+    tier: secondary
+    timezone: "Europe/Moscow"
+  munich:
+    tier: secondary
+    timezone: "Europe/Berlin"
+  nyc:
+    tier: premier
+    timezone: "America/New_York"
+  panama-city:
+    tier: secondary
+    timezone: "America/Panama"
+  paris:
+    tier: secondary
+    timezone: "Europe/Paris"
+  qingdao:
+    tier: secondary
+    timezone: "Asia/Shanghai"
+  san-francisco:
+    tier: secondary
+    timezone: "America/Los_Angeles"
+  sao-paulo:
+    tier: secondary
+    timezone: "America/Sao_Paulo"
+  seattle:
+    tier: secondary
+    timezone: "America/Los_Angeles"
+  seoul:
+    tier: secondary
+    timezone: "Asia/Seoul"
+  shanghai:
+    tier: secondary
+    timezone: "Asia/Shanghai"
+  shenzhen:
+    tier: secondary
+    timezone: "Asia/Shanghai"
+  singapore:
+    tier: secondary
+    timezone: "Asia/Singapore"
+  taipei:
+    tier: secondary
+    timezone: "Asia/Taipei"
+  tel-aviv:
+    tier: secondary
+    timezone: "Asia/Jerusalem"
+  tokyo:
+    tier: secondary
+    timezone: "Asia/Tokyo"
+  toronto:
+    tier: secondary
+    timezone: "America/Toronto"
+  warsaw:
+    tier: secondary
+    timezone: "Europe/Warsaw"
+  wellington:
+    tier: secondary
+    timezone: "Pacific/Auckland"
+  wuhan:
+    tier: secondary
+    timezone: "Asia/Shanghai"
+
+# Quick-reference lists
+tiers:
+  premier:
+    - chicago
+    - london
+    - nyc
+  secondary:
+    - amsterdam
+    - ankara
+    - atlanta
+    - austin
+    - beijing
+    - buenos-aires
+    - busan
+    - cape-town
+    - chengdu
+    - chongqing
+    - dallas
+    - denver
+    - guangzhou
+    - helsinki
+    - hong-kong
+    - houston
+    - istanbul
+    - jakarta
+    - jeddah
+    - karachi
+    - kuala-lumpur
+    - lagos
+    - los-angeles
+    - lucknow
+    - madrid
+    - manila
+    - mexico-city
+    - miami
+    - milan
+    - moscow
+    - munich
+    - panama-city
+    - paris
+    - qingdao
+    - san-francisco
+    - sao-paulo
+    - seattle
+    - seoul
+    - shanghai
+    - shenzhen
+    - singapore
+    - taipei
+    - tel-aviv
+    - tokyo
+    - toronto
+    - warsaw
+    - wellington
+    - wuhan

@@ -1,0 +1,172 @@
+# DashBox-ML Phase 1 Configuration
+
+project:
+  name: "dashbox-ml-phase1"
+  version: "0.1.0"
+
+paths:
+  raw_data: "D:/dashbox/data"
+  aligned: "D:/DashBox-ML/data/aligned"
+  labels: "D:/DashBox-ML/data/labels"
+  featured: "D:/DashBox-ML/data/featured"
+  decisions: "D:/DashBox-ML/data/decisions"
+  backtest: "D:/DashBox-ML/data/backtest"
+  models: "D:/DashBox-ML/models"
+
+data:
+  cities_config: "config/cities.yaml"
+  observation_window_minutes: 2
+  forecast_asof: true
+  
+  # Tables to read from each city DB
+  tables:
+    - ticks
+    - observations
+    - forecast_snapshots
+    - forecast_hourly
+    - resolutions
+    - market_info
+    - bin_tokens
+    - midday_resolutions
+
+aligner:
+  output_name: "aligned_snapshots.parquet"
+  chunk_size_cities: 10
+  use_polars: false  # Use pandas for now (polars optional later)
+
+labels:
+  output_name: "labels.parquet"
+  return_horizons:
+    - 1h
+    - 2h
+    - 4h
+  drawdown_window: "2h"
+  
+  # Regime thresholds
+  regime:
+    fast_reprice: 0.10
+    slow_reprice: 0.03
+    no_reprice: 0.03  # abs(return) < this
+
+features:
+  output_name: "featured_v1.parquet"
+  version: "v1"
+  
+  # Feature toggles
+  enabled_groups:
+    price_microstructure: true
+    weather: true
+    forecast: true
+    cross_context: true
+    bin_specific: true
+    temporal: true
+  
+  # Rolling window params
+  rolling:
+    velocity_windows: ["1h", "3h", "6h"]
+    acceleration_window: "1h"
+    volatility_window: "1h"
+    ticks_per_minute_window: "1h"
+
+models:
+  baseline_dir: "baseline_v1"
+  
+  # Model toggles (enable as data grows)
+  enabled:
+    m1_temp_regression: true
+    m2_winning_bin: false
+    m3_return_2h: false      # Enable when >= 15 days data
+    m4_prob_positive: false  # Enable when >= 15 days data
+    m5_regime: false         # Enable when >= 15 days data
+  
+  m1_temp_regression:
+    model_name: "m1_temp_regression"
+    objective: "regression"
+    metric: "rmse"
+    learning_rate: 0.05
+    num_leaves: 31
+    max_depth: 6
+    feature_fraction: 0.9
+    bagging_fraction: 0.8
+    bagging_freq: 5
+    verbose: -1
+    num_boost_round: 1000
+    early_stopping_rounds: 50
+  
+  m2_winning_bin:
+    model_name: "m2_winning_bin"
+    objective: "multiclass"
+    metric: "multi_logloss"
+    learning_rate: 0.05
+    num_leaves: 31
+    max_depth: 6
+    verbose: -1
+    num_boost_round: 500
+    early_stopping_rounds: 30
+  
+  m3_return_2h:
+    model_name: "m3_return_2h"
+    objective: "regression"
+    metric: "rmse"
+    learning_rate: 0.03
+    num_leaves: 63
+    max_depth: 8
+    feature_fraction: 0.6
+    bagging_fraction: 0.8
+    bagging_freq: 5
+    min_data_in_leaf: 50
+    lambda_l1: 0.1
+    lambda_l2: 1.0
+    verbose: -1
+    num_boost_round: 2000
+    early_stopping_rounds: 100
+
+training:
+  # Time-series CV config
+  cv_strategy: "walk_forward"
+  
+  # For small data (< 7 days): simple time split
+  min_days_for_rolling: 7
+  time_split_ratio: 0.7  # 70% train, 30% test for small data
+  
+  # For larger data: rolling window
+  rolling_train_days: 60
+  rolling_test_days: 7
+  rolling_step_days: 7
+  
+  # Global vs per-city model
+  model_scope: "global"  # "global" or "per_city"
+  
+  # Random seed
+  seed: 42
+
+inference:
+  # Stage selection: "1a" = temp regression, "1b" = return prediction
+  stage: "1a"
+  
+  # Gaussian uncertainty proxy for temp → bin prob conversion
+  sigma_proxy: "fc_disagreement_plus_half"  # fc_disagreement + 0.5
+  
+  # Decision thresholds
+  min_net_edge: 0.12
+  max_spread_pct: 0.15
+  min_bid_depth: 100
+  min_ask_depth: 100
+  
+  # Risk filters
+  time_boxed_hours: 2
+  allow_extended_hold: false  # Phase 1: always false
+  extended_hold_threshold: 0.85
+  extended_hold_max_hours: 8
+
+backtest:
+  initial_capital: 10000
+  max_position_size_usd: 500
+  gas_cost_pct: 0.01
+  slippage_factor: 0.5
+  
+  # Exit rules
+  default_hold_hours: 2
+  trailing_stop_pct: 0.15
+  hard_stop_pct: 0.15
+  target_exit_pct: 0.25

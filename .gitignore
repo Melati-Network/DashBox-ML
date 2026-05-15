@@ -1,0 +1,64 @@
+# ==========================================
+# DashBox-ML .gitignore
+# ==========================================
+
+# DATA & MODEL ARTIFACTS (besar, jangan masuk git)
+data/*
+!data/.gitkeep
+models/*
+!models/.gitkeep
+artifacts/
+*.parquet
+*.pkl
+*.pickle
+*.joblib
+*.h5
+*.onnx
+*.db
+*.duckdb
+
+# LOGS
+*.log
+logs/
+debug/
+
+# CACHE PYTHON
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# VIRTUAL ENVIRONMENTS
+.venv/
+venv/
+ENV/
+env/
+.env
+.env.local
+
+# JUPYTER CHECKPOINTS (auto-save, bukan file asli)
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# BUILD
+build/
+dist/
+*.egg-info/
+*.egg
+*.whl
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
