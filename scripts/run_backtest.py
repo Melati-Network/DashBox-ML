@@ -69,6 +69,10 @@ def main():
             labels = pd.read_parquet(labels_path)
             label_cols = ["timestamp", "city", "bin", "label_realized_return_2h"]
             available_cols = [c for c in label_cols if c in labels.columns]
+            # Prevent column collision: drop existing label cols before merge
+            for col in available_cols:
+                if col in df.columns and col not in ["timestamp", "city", "bin"]:
+                    df = df.drop(columns=[col])
             df = df.merge(labels[available_cols], on=["timestamp", "city", "bin"], how="left")
             logger.info(f"Merged labels from {labels_path}")
 

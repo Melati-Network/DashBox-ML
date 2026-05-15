@@ -35,7 +35,9 @@ def test_backtest_5_trades_2_win_3_loss():
         slippage_factor=0.5,
     )
 
-    # Returns must overcome ~11.25% round-trip cost (10% spread + 1% gas + 0.25% slippage)
+    # Returns are already net of bid-ask spread (label_realized_return_2h
+    # is computed as buy-at-ask -> sell-at-future-bid). Engine only subtracts
+    # gas + slippage, NOT spread, to avoid double-counting.
     returns = [0.20, -0.05, -0.10, 0.15, -0.02]
     df = _make_decisions(5, returns)
     trades = engine.run(df)
@@ -52,12 +54,11 @@ def test_backtest_5_trades_2_win_3_loss():
     # Winrate = 2/5 = 40%
     assert summary["winrate"] == pytest.approx(0.40, abs=0.01)
 
-    # Net return after spread + gas + slippage
-    # spread_cost = (0.20 - 0.18) / 0.20 = 0.10
+    # Net return after gas + slippage ONLY (spread already in label)
     # gas = 0.01
     # slippage = 0.5 / 200 = 0.0025
-    # total_cost ≈ 0.1125 per trade
-    expected_cost = 0.10 + 0.01 + 0.0025
+    # total_cost = 0.0125 per trade
+    expected_cost = 0.01 + 0.0025
     expected_net = [r - expected_cost for r in returns]
     np.testing.assert_allclose(trades["net_return"].values, expected_net, atol=1e-6)
 
@@ -110,11 +111,11 @@ def test_backtest_force_exit_on_impossible():
     assert len(trades) == 2
 
     # First trade: force exit → realized_return becomes 0
-    # net_return = 0 - spread - gas - slippage (negative due to costs)
-    expected_cost = 0.10 + 0.01 + 0.0025
+    # net_return = 0 - gas - slippage (spread already in label, not double-counted)
+    expected_cost = 0.01 + 0.0025
     assert trades["net_return"].iloc[0] == pytest.approx(-expected_cost, abs=1e-6)
 
-    # Second trade: normal exit → original return minus costs
+    # Second trade: normal exit → original return minus gas + slippage
     assert trades["net_return"].iloc[1] == pytest.approx(0.20 - expected_cost, abs=1e-6)
 
 

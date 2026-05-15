@@ -123,9 +123,11 @@ class BacktestEngine:
             trades.loc[force_exit_mask, "realized_return"] = 0.0
 
         # ── Net return after all costs ─────────────────────────────────
+        # NOTE: label_realized_return_2h is already net of bid-ask spread
+        # (LabelGenerator computes return as buy-at-ask -> sell-at-future-bid).
+        # Only subtract gas and slippage here to avoid double-counting spread.
         trades["net_return"] = (
             trades["realized_return"]
-            - trades["round_trip_spread_cost"]
             - self.gas_cost_pct
             - trades["slippage_pct"]
         )
