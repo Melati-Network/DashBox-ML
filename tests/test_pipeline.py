@@ -165,3 +165,95 @@ def test_no_negative_lags():
     assert (df["obs_lag_minutes"] >= 0).all(), "obs_lag_minutes must be >= 0"
     # fc_lag_hours may be NaN for rows without forecast; dropna before check
     assert (df["fc_lag_hours"].dropna() >= 0).all(), "fc_lag_hours must be >= 0"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Audit-fix tests (added 2026-05-15) — Kasus 1, 2, 3
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_rolling_window_time_based():
+    """Rolling window 1h must be 1 hour of actual time, not 10 observations."""
+    factory = FeatureFactory()
+
+    # Synthetic: 3 rows in one (city, bin), spanning >1 hour
+    # t=00:00 value=0, t=00:30 value=10, t=01:01 value=100
+    df = pd.DataFrame({
+        "city": ["A"] * 3,
+        "bin": [1] * 3,
+        "timestamp": pd.to_datetime(
+            ["2024-01-01 00:00", "2024-01-01 00:30", "2024-01-01 01:01"], utc=True
+        ),
+        "value": [0.0, 10.0, 100.0],
+    })
+
+    result = factory._rolling_group_feature(df, "value", "rolled_mean", window="1h", agg="mean")
+
+    # At t=01:01, 1-hour window should include only t=00:30 and t=01:01
+    # mean = (10 + 100) / 2 = 55.0
+    # Count-based (old) would include all 3 points: mean = 36.67
+    last_mean = result["rolled_mean"].iloc[-1]
+    assert last_mean == pytest.approx(55.0, abs=0.01), (
+        f"Time-based rolling mean at t=01:01 should be 55.0 (window=t=00:30..01:01), got {last_mean}"
+    )
+
+
+def test_time_split_chronological():
+    """time_split must partition by timestamp quantile, not row count."""
+    timestamps = pd.to_datetime(
+        ["2024-01-01 00:00"] * 3 + ["2024-01-01 01:00"], utc=True
+    )
+    df = pd.DataFrame({
+        "timestamp": timestamps,
+        "value": [1, 2, 3, 4],
+    })
+
+    trainer = Trainer(
+        model_name="test",
+        target_col="value",
+        model_type="regression",
+        params={"verbose": -1, "num_boost_round": 5},
+    )
+    train_df, test_df = trainer.time_split(df, split_ratio=0.5)
+
+    # Timestamp-based: quantile(0.5) = 00:00, train = all 3 early rows
+    # Row-based (old): train = 2 rows, test = 2 rows (1 early + 1 late)
+    assert len(train_df) == 3, f"Expected train=3, got {len(train_df)}"
+    assert len(test_df) == 1, f"Expected test=1, got {len(test_df)}"
+    assert train_df["timestamp"].max() <= test_df["timestamp"].min()
+
+
+def test_imputation_uses_train_median_only():
+    """Test set must use train median, never compute its own median."""
+    train_df = pd.DataFrame({
+        "timestamp": pd.date_range("2024-01-01", periods=3, freq="h", tz="UTC"),
+        "feature_a": [1.0, 2.0, np.nan],  # median of [1, 2] = 1.5
+        "target": [0, 0, 1],
+    })
+    test_df = pd.DataFrame({
+        "timestamp": pd.date_range("2024-01-01 03:00", periods=3, freq="h", tz="UTC"),
+        "feature_a": [100.0, 200.0, np.nan],  # median of [100, 200] = 150
+        "target": [1, 1, 0],
+    })
+
+    trainer = Trainer(
+        model_name="test",
+        target_col="target",
+        model_type="binary",
+        params={"verbose": -1, "num_boost_round": 5, "early_stopping_rounds": 2},
+    )
+
+    # Fit imputation on train data only
+    trainer.fit_imputation(train_df)
+
+    # Transform train — NaN filled with train median (1.5)
+    X_train, _, _ = trainer.prepare_data(train_df, fit=True)
+    assert X_train["feature_a"].isna().sum() == 0
+    assert X_train["feature_a"].iloc[-1] == 1.5
+
+    # Transform test — NaN must use TRAIN median (1.5), NOT test median (150)
+    X_test, _, _ = trainer.prepare_data(test_df, fit=False)
+    assert X_test["feature_a"].isna().sum() == 0
+    assert X_test["feature_a"].iloc[-1] == 1.5, (
+        f"Test NaN must be filled with train median (1.5), got {X_test['feature_a'].iloc[-1]}"
+    )

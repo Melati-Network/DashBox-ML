@@ -1,0 +1,139 @@
+"""Backtest engine tests — synthetic trades with known outcomes."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from dashbox_ml.backtest.engine import BacktestEngine
+from dashbox_ml.backtest.metrics import compute_metrics
+
+
+def _make_decisions(n: int, returns: list, signal: str = "BUY_YES") -> pd.DataFrame:
+    """Helper to build a minimal decisions DataFrame."""
+    base = {
+        "timestamp": pd.date_range("2024-01-01", periods=n, freq="h", tz="UTC"),
+        "city": ["test_city"] * n,
+        "bin": [1] * n,
+        "signal": [signal] * n,
+        "best_bid": [0.18] * n,
+        "best_ask": [0.20] * n,
+        "bid_depth": [200] * n,
+        "ask_depth": [200] * n,
+        "spread_pct": [0.10] * n,
+        "net_edge": [0.15] * n,
+        "label_realized_return_2h": returns,
+    }
+    return pd.DataFrame(base)
+
+
+def test_backtest_5_trades_2_win_3_loss():
+    """Synthetic 5 trades: 2 winners (+10%, +5%), 3 losers (-5%, -10%, -2%)."""
+    engine = BacktestEngine(
+        initial_capital=10000,
+        max_position_size_usd=500,
+        gas_cost_pct=0.01,
+        slippage_factor=0.5,
+    )
+
+    # Returns must overcome ~11.25% round-trip cost (10% spread + 1% gas + 0.25% slippage)
+    returns = [0.20, -0.05, -0.10, 0.15, -0.02]
+    df = _make_decisions(5, returns)
+    trades = engine.run(df)
+
+    assert len(trades) == 5
+    # All passed filters (spread 10% < 15%, edge 15% > 12%, depth 200 >= 100)
+    assert trades["is_win"].sum() == 2
+
+    summary = engine.summarize(trades)
+    assert summary["total_trades"] == 5
+    assert summary["n_wins"] == 2
+    assert summary["n_losses"] == 3
+
+    # Winrate = 2/5 = 40%
+    assert summary["winrate"] == pytest.approx(0.40, abs=0.01)
+
+    # Net return after spread + gas + slippage
+    # spread_cost = (0.20 - 0.18) / 0.20 = 0.10
+    # gas = 0.01
+    # slippage = 0.5 / 200 = 0.0025
+    # total_cost ≈ 0.1125 per trade
+    expected_cost = 0.10 + 0.01 + 0.0025
+    expected_net = [r - expected_cost for r in returns]
+    np.testing.assert_allclose(trades["net_return"].values, expected_net, atol=1e-6)
+
+    # Total PnL = sum(net_return * 500)
+    expected_pnl = sum(expected_net) * 500
+    assert summary["total_pnl"] == pytest.approx(expected_pnl, abs=0.01)
+
+    # Profit factor = gross_profit / gross_loss
+    gross_profit = sum(n for n in expected_net if n > 0)
+    gross_loss = abs(sum(n for n in expected_net if n < 0))
+    assert summary["profit_factor"] == pytest.approx(gross_profit / gross_loss, abs=0.01)
+
+    # Sharpe approx should be finite (pandas std uses ddof=1)
+    assert summary["sharpe_approx"] == pytest.approx(
+        np.mean(expected_net) / pd.Series(expected_net).std() * np.sqrt(252), abs=0.01
+    )
+
+
+def test_backtest_spread_filter_rejects_wide_spread():
+    """Trades with spread >= 15% must be rejected by entry filter."""
+    engine = BacktestEngine()
+    df = _make_decisions(3, [0.10, 0.10, 0.10])
+    df.loc[0, "spread_pct"] = 0.20  # too wide
+    df.loc[1, "spread_pct"] = 0.15  # exactly at threshold → rejected (< 0.15 required)
+    df.loc[2, "spread_pct"] = 0.14  # ok
+
+    trades = engine.run(df)
+    assert len(trades) == 1
+
+
+def test_backtest_edge_filter_rejects_low_edge():
+    """Trades with net_edge <= 0.12 must be rejected."""
+    engine = BacktestEngine()
+    df = _make_decisions(3, [0.10, 0.10, 0.10])
+    df.loc[0, "net_edge"] = 0.10  # too low
+    df.loc[1, "net_edge"] = 0.12  # exactly at threshold → rejected (> 0.12 required)
+    df.loc[2, "net_edge"] = 0.13  # ok
+
+    trades = engine.run(df)
+    assert len(trades) == 1
+
+
+def test_backtest_force_exit_on_impossible():
+    """If M7 impossible probability > 0.9, trade exits at 0 return."""
+    engine = BacktestEngine(impossible_threshold=0.9)
+    df = _make_decisions(2, [0.20, 0.20])
+    df["pred_m7_is_impossible_prob"] = [0.95, 0.50]
+
+    trades = engine.run(df)
+    assert len(trades) == 2
+
+    # First trade: force exit → realized_return becomes 0
+    # net_return = 0 - spread - gas - slippage (negative due to costs)
+    expected_cost = 0.10 + 0.01 + 0.0025
+    assert trades["net_return"].iloc[0] == pytest.approx(-expected_cost, abs=1e-6)
+
+    # Second trade: normal exit → original return minus costs
+    assert trades["net_return"].iloc[1] == pytest.approx(0.20 - expected_cost, abs=1e-6)
+
+
+def test_backtest_no_buysignal_returns_empty():
+    """If no BUY_YES signals, run() returns empty DataFrame."""
+    engine = BacktestEngine()
+    df = _make_decisions(3, [0.10, 0.10, 0.10], signal="NO_TRADE")
+    trades = engine.run(df)
+    assert trades.empty
+
+
+def test_metrics_empty_trades():
+    """compute_metrics on empty DataFrame must return error dict."""
+    summary = compute_metrics(pd.DataFrame())
+    assert "error" in summary
+
+
+def test_metrics_no_valid_returns():
+    """compute_metrics with trades but no valid returns returns error."""
+    df = pd.DataFrame({"net_return": [np.nan, np.nan], "pnl": [0, 0], "drawdown": [0, 0]})
+    summary = compute_metrics(df)
+    assert "error" in summary

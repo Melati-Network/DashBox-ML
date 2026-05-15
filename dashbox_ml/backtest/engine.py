@@ -1,33 +1,55 @@
-"""Backtest engine: simulate trades on historical data with realistic costs."""
+"""Backtest engine: simulate paper trades with realistic cost model."""
 
 import json
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
 
+from dashbox_ml.backtest.metrics import compute_metrics
+
 logger = logging.getLogger(__name__)
 
 
 class BacktestEngine:
-    """Simulate paper trading using historical decisions and realized returns."""
+    """Simulate paper trading using historical decisions and realized returns.
+
+    Cost model:
+      - Entry: buy at best_ask (pay the spread)
+      - Exit: sell at best_bid (pay the spread again)
+      - Gas: fixed % per round-trip
+      - Slippage: estimated % based on depth
+      - Time-boxed: force close after default_hold_hours
+      - Force exit: close early if is_impossible > impossible_threshold
+    """
 
     def __init__(
         self,
         initial_capital: float = 10000.0,
         max_position_size_usd: float = 500.0,
         gas_cost_pct: float = 0.01,
+        slippage_factor: float = 0.5,
         default_hold_hours: float = 2.0,
+        impossible_threshold: float = 0.9,
     ):
         self.initial_capital = initial_capital
         self.max_position_size_usd = max_position_size_usd
         self.gas_cost_pct = gas_cost_pct
+        self.slippage_factor = slippage_factor
         self.default_hold_hours = default_hold_hours
+        self.impossible_threshold = impossible_threshold
 
     def run(self, decisions_df: pd.DataFrame) -> pd.DataFrame:
-        """Run backtest on decisions and return trade log."""
+        """Run backtest on decisions and return trade log.
+
+        Expected columns in decisions_df:
+          timestamp, city, bin, signal, best_bid, best_ask,
+          bid_depth, ask_depth, spread_pct, net_edge,
+          label_realized_return_2h, pred_m7_is_impossible_prob (optional)
+        """
         df = decisions_df.copy()
         df = df.sort_values("timestamp").reset_index(drop=True)
 
@@ -39,7 +61,48 @@ class BacktestEngine:
 
         logger.info(f"Backtesting {len(trades):,} signals")
 
-        # For each signal, compute realized return if we held for 2h
+        # ── Entry filters ──────────────────────────────────────────────
+        # 1. Liquidity: both sides must have depth
+        trades["liquidity_ok"] = (
+            trades.get("bid_depth", 0) >= 100
+        ) & (
+            trades.get("ask_depth", 0) >= 100
+        )
+
+        # 2. Spread filter
+        trades["spread_ok"] = trades.get("spread_pct", 1.0) < 0.15
+
+        # 3. Net edge filter (must exceed min threshold)
+        trades["edge_ok"] = trades.get("net_edge", 0.0) > 0.12
+
+        trades["passed_filters"] = (
+            trades["liquidity_ok"] & trades["spread_ok"] & trades["edge_ok"]
+        )
+
+        n_filtered = (~trades["passed_filters"]).sum()
+        if n_filtered > 0:
+            logger.info(f"Entry filters rejected {n_filtered:,} signals")
+
+        trades = trades[trades["passed_filters"]].copy()
+        if trades.empty:
+            logger.warning("No signals passed entry filters.")
+            return pd.DataFrame()
+
+        # ── Execution model ────────────────────────────────────────────
+        # Buy at ask, sell at bid → round-trip spread cost
+        trades["entry_price"] = trades["best_ask"]
+        trades["exit_price"] = trades["best_bid"]
+        trades["round_trip_spread_cost"] = (
+            trades["entry_price"] - trades["exit_price"]
+        ) / trades["entry_price"]
+        # Clamp to non-negative (bid should <= ask, but guard anyway)
+        trades["round_trip_spread_cost"] = trades["round_trip_spread_cost"].clip(lower=0)
+
+        # Slippage estimate: inverse of depth (shallow book = more slippage)
+        avg_depth = (trades.get("bid_depth", 100) + trades.get("ask_depth", 100)) / 2.0
+        trades["slippage_pct"] = self.slippage_factor / avg_depth.clip(lower=1)
+
+        # ── Realized return ────────────────────────────────────────────
         trades["realized_return"] = trades.get("label_realized_return_2h", np.nan)
 
         # Skip trades without realized return — no biased fallback
@@ -49,14 +112,26 @@ class BacktestEngine:
             return pd.DataFrame()
 
         # Cap extreme returns at +/- 100% for realistic time-boxed backtest
-        # (In reality, you don't hold to resolution in a 2h strategy)
         trades["realized_return"] = trades["realized_return"].clip(-1.0, 1.0)
 
-        # Subtract gas cost
-        trades["net_return"] = trades["realized_return"] - self.gas_cost_pct
+        # ── Force exit check ───────────────────────────────────────────
+        # If M7 predicts impossible > threshold, assume we exit at 0 (flat)
+        m7_prob = trades.get("pred_m7_is_impossible_prob", pd.Series(np.nan, index=trades.index))
+        force_exit_mask = m7_prob > self.impossible_threshold
+        if force_exit_mask.any():
+            logger.info(f"Force exit applied to {force_exit_mask.sum()} trades (M7 impossible > {self.impossible_threshold})")
+            trades.loc[force_exit_mask, "realized_return"] = 0.0
+
+        # ── Net return after all costs ─────────────────────────────────
+        trades["net_return"] = (
+            trades["realized_return"]
+            - trades["round_trip_spread_cost"]
+            - self.gas_cost_pct
+            - trades["slippage_pct"]
+        )
         trades["is_win"] = trades["net_return"] > 0
 
-        # Position sizing (simplified: fixed size per trade)
+        # Position sizing (fixed size per trade)
         trades["position_size"] = self.max_position_size_usd
         trades["pnl"] = trades["position_size"] * trades["net_return"]
 
@@ -65,41 +140,23 @@ class BacktestEngine:
         trades["peak_pnl"] = trades["cumulative_pnl"].cummax()
         trades["drawdown"] = trades["cumulative_pnl"] - trades["peak_pnl"]
 
-        return trades
+        # Select output columns
+        out_cols = [
+            "timestamp", "city", "bin", "signal",
+            "entry_price", "exit_price",
+            "realized_return", "round_trip_spread_cost", "slippage_pct",
+            "net_return", "is_win", "position_size", "pnl",
+            "cumulative_pnl", "peak_pnl", "drawdown",
+        ]
+        available = [c for c in out_cols if c in trades.columns]
+        return trades[available].copy()
 
     def summarize(self, trades_df: pd.DataFrame) -> Dict:
         """Compute summary metrics from trade log."""
-        if trades_df.empty:
-            return {"error": "No trades"}
-
-        returns = trades_df["net_return"].dropna()
-        if returns.empty:
-            return {"error": "No valid returns"}
-
-        wins = returns > 0
-        n_trades = len(returns)
-        n_wins = wins.sum()
-
-        summary = {
-            "total_trades": int(n_trades),
-            "winrate": float(n_wins / n_trades) if n_trades > 0 else 0.0,
-            "avg_return": float(returns.mean()),
-            "median_return": float(returns.median()),
-            "std_return": float(returns.std()),
-            "total_pnl": float(trades_df["pnl"].sum()),
-            "max_drawdown": float(trades_df["drawdown"].min()),
-            # NOTE: 252 annualization is approximate. True Sharpe should use trades_per_year.
-            "sharpe_approx": float(returns.mean() / returns.std() * np.sqrt(252)) if returns.std() > 0 else 0.0,
-            "profit_factor": float(
-                returns[wins].sum() / abs(returns[~wins].sum())
-            ) if (~wins).sum() > 0 and returns[~wins].sum() != 0 else float("inf"),
-        }
-
-        logger.info(f"Backtest summary: {summary}")
-        return summary
+        return compute_metrics(trades_df)
 
     def save(self, trades_df: pd.DataFrame, summary: Dict, output_path: str) -> None:
-        from datetime import datetime
+        """Save backtest results to parquet + JSON."""
         out = Path(output_path)
         out.parent.mkdir(parents=True, exist_ok=True)
         trades_df.to_parquet(out, index=False, engine="pyarrow")
