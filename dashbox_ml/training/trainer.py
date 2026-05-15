@@ -10,6 +10,7 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 from sklearn.metrics import mean_absolute_error, mean_squared_error, accuracy_score, log_loss, roc_auc_score
+from sklearn.preprocessing import LabelEncoder
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,6 @@ class Trainer:
             "target_date",
             "label_",
             "resolved_actual_temp_c",
-            "winning_bin",
             "best_bid",
             "best_ask",
             "bid_depth",
@@ -57,6 +57,7 @@ class Trainer:
         self.seed = seed
         self.model = None
         self.feature_importance = None
+        self.label_encoder = None
 
     def _select_features(self, df: pd.DataFrame) -> List[str]:
         """Auto-select numeric feature columns."""
@@ -87,6 +88,12 @@ class Trainer:
         X = df[features].copy()
         y = df[self.target_col].copy()
 
+        # Encode multiclass labels if needed
+        if self.model_type == "multiclass":
+            self.label_encoder = LabelEncoder()
+            y = pd.Series(self.label_encoder.fit_transform(y), index=y.index)
+            logger.info(f"{self.model_name}: encoded {len(self.label_encoder.classes_)} classes")
+
         # Fill NaNs in features with median (simple imputation for baseline)
         for col in X.columns:
             if X[col].isna().any():
@@ -110,6 +117,159 @@ class Trainer:
             f"test={len(test_df):,} ({test_df['timestamp'].min()} -> {test_df['timestamp'].max()})"
         )
         return train_df, test_df
+
+    def walk_forward_splits(
+        self,
+        df: pd.DataFrame,
+        train_days: float = 60,
+        test_days: float = 7,
+        step_days: float = 7,
+        min_train_rows: int = 1000,
+    ) -> List[Tuple[pd.DataFrame, pd.DataFrame]]:
+        """Generate walk-forward cross-validation splits.
+        
+        Returns list of (train_df, test_df) tuples.
+        """
+        df = df.sort_values("timestamp").reset_index(drop=True)
+        min_ts = df["timestamp"].min()
+        max_ts = df["timestamp"].max()
+        total_span = (max_ts - min_ts).total_seconds() / 86400.0
+
+        if total_span < train_days + test_days:
+            logger.warning(
+                f"Data span ({total_span:.1f} days) < train+test ({train_days}+{test_days} days). "
+                f"Falling back to single time split."
+            )
+            train_df, test_df = self.time_split(df, split_ratio=0.7)
+            return [(train_df, test_df)]
+
+        splits = []
+        current_start = min_ts
+        fold = 0
+
+        while True:
+            train_end = current_start + pd.Timedelta(days=train_days)
+            test_end = train_end + pd.Timedelta(days=test_days)
+
+            if test_end > max_ts:
+                break
+
+            train_mask = (df["timestamp"] >= current_start) & (df["timestamp"] < train_end)
+            test_mask = (df["timestamp"] >= train_end) & (df["timestamp"] < test_end)
+
+            train_fold = df[train_mask].copy()
+            test_fold = df[test_mask].copy()
+
+            if len(train_fold) < min_train_rows or len(test_fold) < 10:
+                logger.warning(f"Fold {fold}: insufficient data (train={len(train_fold)}, test={len(test_fold)}), skipping")
+                current_start += pd.Timedelta(days=step_days)
+                fold += 1
+                continue
+
+            logger.info(
+                f"Walk-forward fold {fold}: train={len(train_fold):,} ({train_fold['timestamp'].min()} -> {train_fold['timestamp'].max()}), "
+                f"test={len(test_fold):,} ({test_fold['timestamp'].min()} -> {test_fold['timestamp'].max()})"
+            )
+            splits.append((train_fold, test_fold))
+
+            current_start += pd.Timedelta(days=step_days)
+            fold += 1
+
+        if not splits:
+            logger.warning("No valid walk-forward folds generated, falling back to time split")
+            train_df, test_df = self.time_split(df, split_ratio=0.7)
+            return [(train_df, test_df)]
+
+        logger.info(f"Generated {len(splits)} walk-forward fold(s)")
+        return splits
+
+    def train_cv(
+        self,
+        df: pd.DataFrame,
+        cv_strategy: str = "walk_forward",
+        **cv_kwargs,
+    ) -> Dict:
+        """Train with cross-validation and return averaged metrics.
+        
+        Returns dict with per-fold metrics and aggregate means.
+        """
+        if cv_strategy == "walk_forward":
+            splits = self.walk_forward_splits(df, **cv_kwargs)
+        elif cv_strategy == "time_split":
+            split_ratio = cv_kwargs.get("split_ratio", 0.7)
+            splits = [self.time_split(df, split_ratio=split_ratio)]
+        else:
+            raise ValueError(f"Unknown cv_strategy: {cv_strategy}")
+
+        all_metrics = []
+        best_test_metric = -float("inf")
+        best_model = None
+        best_features = None
+
+        for fold_idx, (train_df, test_df) in enumerate(splits):
+            logger.info(f"=== CV Fold {fold_idx + 1}/{len(splits)} ===")
+            metrics = self.train(train_df, test_df)
+            all_metrics.append(metrics)
+
+            # Track best model by test metric
+            test_metric = self._pick_test_metric(metrics)
+            if test_metric > best_test_metric:
+                best_test_metric = test_metric
+                # Clone model for best selection (LightGBM Booster can't be deepcopied easily,
+                # so we retrain the final model on all data after CV)
+                best_model = self.model
+                best_features = self._select_features(train_df)
+
+        # Aggregate metrics
+        aggregate = self._aggregate_cv_metrics(all_metrics)
+        aggregate["cv_folds"] = len(splits)
+        aggregate["cv_strategy"] = cv_strategy
+
+        # If multiple folds, retrain final model on all data with a validation holdout
+        if len(splits) > 1:
+            logger.info("Retraining final model on full dataset with validation holdout")
+            # Reserve last 10% as validation for early stopping
+            df = df.sort_values("timestamp").reset_index(drop=True)
+            val_idx = int(len(df) * 0.9)
+            train_full = df.iloc[:val_idx]
+            val_full = df.iloc[val_idx:]
+            full_metrics = self.train(train_full, val_full)
+            aggregate["final_train_metrics"] = full_metrics
+
+        return aggregate
+
+    def _pick_test_metric(self, metrics: Dict) -> float:
+        """Pick a single test metric for model selection."""
+        if self.model_type == "regression":
+            return -metrics.get("test_rmse", float("inf"))  # Lower is better
+        elif self.model_type == "binary":
+            return metrics.get("test_auc", 0.0)  # Higher is better
+        elif self.model_type == "multiclass":
+            return metrics.get("test_accuracy", 0.0)  # Higher is better
+        return 0.0
+
+    def _aggregate_cv_metrics(self, all_metrics: List[Dict]) -> Dict:
+        """Average metrics across CV folds."""
+        if not all_metrics:
+            return {}
+
+        result = {}
+        # Collect all numeric keys
+        numeric_keys = set()
+        for m in all_metrics:
+            for k, v in m.items():
+                if isinstance(v, (int, float)):
+                    numeric_keys.add(k)
+
+        for key in sorted(numeric_keys):
+            values = [m[key] for m in all_metrics if key in m and m[key] is not None and not (isinstance(m[key], float) and np.isnan(m[key]))]
+            if values:
+                result[f"cv_mean_{key}"] = float(np.mean(values))
+                result[f"cv_std_{key}"] = float(np.std(values))
+                result[f"cv_min_{key}"] = float(np.min(values))
+                result[f"cv_max_{key}"] = float(np.max(values))
+
+        return result
 
     def train(
         self,
@@ -221,6 +381,12 @@ class Trainer:
         with open(model_path, "wb") as f:
             pickle.dump(self.model, f)
 
+        # Label encoder (for multiclass)
+        if self.label_encoder is not None:
+            le_path = out / f"{self.model_name}_label_encoder.pkl"
+            with open(le_path, "wb") as f:
+                pickle.dump(self.label_encoder, f)
+
         # Feature importance
         if self.feature_importance is not None:
             fi_path = out / f"{self.model_name}_feature_importance.csv"
@@ -233,4 +399,11 @@ class Trainer:
         model_path = Path(output_dir) / f"{self.model_name}.pkl"
         with open(model_path, "rb") as f:
             self.model = pickle.load(f)
+        
+        # Load label encoder if exists
+        le_path = Path(output_dir) / f"{self.model_name}_label_encoder.pkl"
+        if le_path.exists():
+            with open(le_path, "rb") as f:
+                self.label_encoder = pickle.load(f)
+        
         logger.info(f"Loaded model from {model_path}")

@@ -123,6 +123,18 @@ class LabelGenerator:
         # --- P1: max_drawdown_2h ---
         df["label_max_drawdown_2h"] = self._calc_max_drawdown(df, window="2h")
 
+        # --- P1: is_impossible ---
+        # A bin is impossible if resolution is known and this bin is not the winner
+        if "resolved_actual_temp_c" in df.columns and "winning_bin" in df.columns:
+            resolved = df["resolved_actual_temp_c"].notna() & df["winning_bin"].notna()
+            df["label_is_impossible"] = np.where(
+                resolved,
+                (df["bin"] != df["winning_bin"]).astype(int),
+                0,  # Not yet known to be impossible
+            )
+        else:
+            df["label_is_impossible"] = 0
+
         # --- P1: regime ---
         df["label_regime"] = self._calc_regime(df, ret_col="label_realized_return_2h")
 

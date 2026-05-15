@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """Run the feature factory stage."""
 
+import argparse
 import logging
 import sys
 from pathlib import Path
@@ -13,12 +14,16 @@ import pandas as pd
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Run the feature factory stage")
+    parser.add_argument("--config", default="config/config.yaml", help="Config file path")
+    args = parser.parse_args()
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
-    config = load_config("config/config.yaml")
+    config = load_config(args.config)
     labels_path = Path(config.paths["labels"]) / config.get("labels", {}).get("output_name", "labels.parquet")
     output_dir = config.paths["featured"]
     output_name = config.get("features", {}).get("output_name", "featured_v1.parquet")

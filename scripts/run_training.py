@@ -1,6 +1,7 @@
 #!/usr/bin/env python
-"""Run the training stage."""
+"""Run the training stage for all enabled models."""
 
+import argparse
 import logging
 import sys
 from pathlib import Path
@@ -9,83 +10,62 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pandas as pd
 
-from dashbox_ml.training.trainer import Trainer
+from dashbox_ml.training import MultiTrainer, ModelRegistry
 from dashbox_ml.utils.config import load_config
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Run the training stage")
+    parser.add_argument("--config", default="config/config.yaml", help="Config file path")
+    args = parser.parse_args()
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
-    config = load_config("config/config.yaml")
+    config = load_config(args.config)
     featured_path = Path(config.paths["featured"]) / config.get("features", {}).get("output_name", "featured_v1.parquet")
     models_dir = Path(config.paths["models"]) / config.get("models", {}).get("baseline_dir", "baseline_v1")
+    registry_path = models_dir / "registry.json"
 
     logger = logging.getLogger(__name__)
     logger.info(f"Loading featured data from {featured_path}")
     df = pd.read_parquet(featured_path)
 
-    # Time split
-    split_ratio = config.get("training", {}).get("time_split_ratio", 0.7)
-    train_df, test_df = None, None
+    # Calculate data span for guard logic
+    n_days = (df["timestamp"].max() - df["timestamp"].min()).days
+    logger.info(f"Data span: {n_days} days")
 
-    # Train M1: Temperature Regression
-    if config.get("models", {}).get("enabled", {}).get("m1_temp_regression", True):
-        logger.info("=" * 60)
-        logger.info("Training M1: Temperature Regression")
-        logger.info("=" * 60)
+    multi = MultiTrainer(config.to_dict())
+    manifest = multi.train_all(df)
 
-        m1_config = config.get("models", {}).get("m1_temp_regression", {})
-        trainer = Trainer(
-            model_name=m1_config.get("model_name", "m1_temp_regression"),
-            target_col="label_actual_temp_c",
-            model_type="regression",
-            params={k: v for k, v in m1_config.items() if k != "model_name"},
-            seed=config.get("training", {}).get("seed", 42),
+    # Register all trained models
+    registry = ModelRegistry(str(registry_path))
+    metric_map = {
+        "regression": ("test_rmse", False),
+        "binary": ("test_auc", True),
+        "multiclass": ("test_accuracy", True),
+    }
+    for item in manifest:
+        registry.register(
+            model_name=item["model_name"],
+            model_version="v1",
+            target_label=item["target_col"],
+            metrics=item["metrics"],
+            file_path=str(Path(item["artifact_dir"]) / f"{item['model_name']}.pkl"),
+            feature_count=item.get("num_features", 0),
+            model_type=item.get("model_type"),
         )
+        # Auto-promote using correct metric for model type
+        model_type = item.get("model_type", "regression")
+        metric_key, higher_is_better = metric_map.get(model_type, ("test_rmse", False))
+        registry.auto_promote(item["model_name"], metric_key=metric_key, higher_is_better=higher_is_better)
 
-        train_df, test_df = trainer.time_split(df, split_ratio=split_ratio)
-        metrics = trainer.train(train_df, test_df)
-
-        print(f"\n[M1] Temperature Regression Results:")
-        for k, v in metrics.items():
-            print(f"  {k}: {v:.4f}" if isinstance(v, float) else f"  {k}: {v}")
-
-        print(f"\n  Top 10 features:")
-        for _, row in trainer.feature_importance.head(10).iterrows():
-            print(f"    {row['feature']}: {row['importance']:.1f}")
-
-        trainer.save(str(models_dir))
-
-    # Train M2: Winning Bin Classification
-    if config.get("models", {}).get("enabled", {}).get("m2_winning_bin", True):
-        logger.info("=" * 60)
-        logger.info("Training M2: Winning Bin Classification")
-        logger.info("=" * 60)
-
-        m2_config = config.get("models", {}).get("m2_winning_bin", {})
-        trainer2 = Trainer(
-            model_name=m2_config.get("model_name", "m2_winning_bin"),
-            target_col="winning_bin",
-            model_type="multiclass",
-            params={k: v for k, v in m2_config.items() if k != "model_name"},
-            seed=config.get("training", {}).get("seed", 42),
-        )
-
-        if train_df is None:
-            train_df, test_df = trainer2.time_split(df, split_ratio=split_ratio)
-
-        metrics2 = trainer2.train(train_df, test_df)
-
-        print(f"\n[M2] Winning Bin Classification Results:")
-        for k, v in metrics2.items():
-            print(f"  {k}: {v:.4f}" if isinstance(v, float) else f"  {k}: {v}")
-
-        trainer2.save(str(models_dir))
-
-    print(f"\n[OK] Training complete. Models saved to {models_dir}")
+    print(f"\n[OK] Training complete. {len(manifest)} models trained.")
+    print(f"Registry: {registry_path}")
+    for item in manifest:
+        print(f"  - {item['model_name']} ({item['model_type']}) -> {item['artifact_dir']}")
 
 
 if __name__ == "__main__":

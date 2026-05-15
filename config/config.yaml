@@ -74,10 +74,13 @@ models:
   # Model toggles (enable as data grows)
   enabled:
     m1_temp_regression: true
-    m2_winning_bin: false
+    m2_winning_bin: true
     m3_return_2h: false      # Enable when >= 15 days data
-    m4_prob_positive: false  # Enable when >= 15 days data
-    m5_regime: false         # Enable when >= 15 days data
+    m4_prob_positive: true
+    m5_regime: true
+    m6_is_winning: true
+    m7_is_impossible: true
+    m8_return_sign: true
   
   m1_temp_regression:
     model_name: "m1_temp_regression"
@@ -120,6 +123,62 @@ models:
     verbose: -1
     num_boost_round: 2000
     early_stopping_rounds: 100
+  
+  m4_prob_positive:
+    model_name: "m4_prob_positive"
+    objective: "binary"
+    metric: "auc"
+    learning_rate: 0.05
+    num_leaves: 31
+    max_depth: 6
+    feature_fraction: 0.7
+    verbose: -1
+    num_boost_round: 500
+    early_stopping_rounds: 30
+  
+  m5_regime:
+    model_name: "m5_regime"
+    objective: "multiclass"
+    metric: "multi_logloss"
+    learning_rate: 0.05
+    num_leaves: 31
+    max_depth: 6
+    verbose: -1
+    num_boost_round: 500
+    early_stopping_rounds: 30
+  
+  m6_is_winning:
+    model_name: "m6_is_winning"
+    objective: "binary"
+    metric: "auc"
+    learning_rate: 0.05
+    num_leaves: 31
+    max_depth: 6
+    verbose: -1
+    num_boost_round: 500
+    early_stopping_rounds: 30
+  
+  m7_is_impossible:
+    model_name: "m7_is_impossible"
+    objective: "binary"
+    metric: "auc"
+    learning_rate: 0.05
+    num_leaves: 31
+    max_depth: 6
+    verbose: -1
+    num_boost_round: 500
+    early_stopping_rounds: 30
+  
+  m8_return_sign:
+    model_name: "m8_return_sign"
+    objective: "multiclass"
+    metric: "multi_logloss"
+    learning_rate: 0.05
+    num_leaves: 31
+    max_depth: 6
+    verbose: -1
+    num_boost_round: 500
+    early_stopping_rounds: 30
 
 training:
   # Time-series CV config
@@ -141,6 +200,8 @@ training:
   seed: 42
 
 inference:
+  output_name: "decisions_v1.parquet"
+  
   # Stage selection: "1a" = temp regression, "1b" = return prediction
   stage: "1a"
   
@@ -158,6 +219,36 @@ inference:
   allow_extended_hold: false  # Phase 1: always false
   extended_hold_threshold: 0.85
   extended_hold_max_hours: 8
+
+# Multi-model fusion configuration
+fusion:
+  # Base M1 edge scaled by other model predictions
+  m4_weight: 1.0          # prob_positive scaling
+  m4_min_prob: 0.55       # minimum M4 positive probability to trade
+  m6_weight: 0.5          # is_winning boost
+  m8_weight: 1.0          # return_sign filter (must predict positive)
+  m2_weight: 0.3          # winning_bin confirmation boost
+  
+  # Final decision threshold
+  min_fusion_edge: 0.08
+
+risk:
+  # M7: block trades if impossible probability exceeds threshold
+  impossible_threshold: 0.5
+  
+  # M5: reduce score in low-movement regimes
+  block_regimes: []  # e.g. ["no_reprice"] — disabled by default
+  
+  # Standard market filters
+  max_spread_pct: 0.15
+  min_depth: 100
+  
+  # Position sizing (future)
+  max_position_pct: 0.05  # Max 5% of capital per trade
+  max_daily_trades: 50   # Limit daily trade count
+  
+  # Correlation guard: don't over-concentrate in correlated markets
+  max_city_exposure: 3   # Max number of cities with open positions
 
 backtest:
   initial_capital: 10000
