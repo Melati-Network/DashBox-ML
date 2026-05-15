@@ -5,7 +5,7 @@ project:
   version: "0.1.0"
 
 paths:
-  raw_data: "D:/dashbox/data"
+  raw_data: "D:/DashBox-ML/data/raw"
   aligned: "D:/DashBox-ML/data/aligned"
   labels: "D:/DashBox-ML/data/labels"
   featured: "D:/DashBox-ML/data/featured"
