@@ -36,6 +36,7 @@ def _make_city_db(db_path: Path, n_ticks: int = 100) -> None:
         CREATE TABLE observations (
             id INTEGER PRIMARY KEY,
             timestamp TEXT,
+            obs_valid_time TEXT,
             temp_c REAL,
             humidity REAL,
             wind_kph REAL,
@@ -131,8 +132,8 @@ def _make_city_db(db_path: Path, n_ticks: int = 100) -> None:
         ts = (datetime(2024, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
               .isoformat().replace("+00:00", ""))
         cursor.execute(
-            "INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (i, ts, 20.0, 60.0, 10.0, 19.0, "api", 30.0, 200.0, 0.0, 1013.0),
+            "INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (i, ts, ts, 20.0, 60.0, 10.0, 19.0, "api", 30.0, 200.0, 0.0, 1013.0),
         )
 
     # Insert forecast_snapshots

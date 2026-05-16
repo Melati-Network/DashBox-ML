@@ -200,6 +200,7 @@ class CityFeatureEngine:
                 o.precipitation_mm AS obs_precipitation,
                 o.pressure_msl AS obs_pressure,
                 o.timestamp AS obs_time,
+                o.obs_valid_time AS obs_valid_time,
                 f.fetched_at AS fc_fetched_at,
                 f.ecmwf_peak AS fc_ecmwf_peak,
                 f.gfs_peak AS fc_gfs_peak,
@@ -234,6 +235,8 @@ class CityFeatureEngine:
         df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
         if "obs_time" in df.columns:
             df["obs_time"] = pd.to_datetime(df["obs_time"], utc=True)
+        if "obs_valid_time" in df.columns:
+            df["obs_valid_time"] = pd.to_datetime(df["obs_valid_time"], utc=True)
         if "fc_fetched_at" in df.columns:
             df["fc_fetched_at"] = pd.to_datetime(df["fc_fetched_at"], utc=True)
         if "target_date" in df.columns:
@@ -243,8 +246,14 @@ class CityFeatureEngine:
 
     def _prepare_for_factory(self, df: pd.DataFrame) -> pd.DataFrame:
         """Apply aligner post-processing (lag as soft feature, derived columns)."""
-        # Observation lag — kept as a soft feature (no hard filter)
-        if "obs_time" in df.columns:
+        # Observation lag — row-wise COALESCE: obs_valid_time when available,
+        # fall back to obs_time (write timestamp) for backward compat.
+        if "obs_valid_time" in df.columns and "obs_time" in df.columns:
+            valid_time = df["obs_valid_time"].fillna(df["obs_time"])
+            df["obs_lag_minutes"] = (
+                df["timestamp"] - valid_time
+            ).dt.total_seconds() / 60.0
+        elif "obs_time" in df.columns:
             df["obs_lag_minutes"] = (
                 df["timestamp"] - df["obs_time"]
             ).dt.total_seconds() / 60.0
@@ -260,7 +269,7 @@ class CityFeatureEngine:
             df["fc_lag_hours"] = pd.Series(dtype=float)
 
         # Drop intermediate columns not needed by FeatureFactory.
-        # NOTE: obs_time and fc_fetched_at are kept in cache so that
+        # NOTE: obs_time, obs_valid_time and fc_fetched_at are kept in cache so that
         # incremental runs can recompute obs_lag_minutes / fc_lag_hours.
         drop_cols = ["fc_snapshot_id"]
         df = df.drop(columns=[c for c in drop_cols if c in df.columns], errors="ignore")

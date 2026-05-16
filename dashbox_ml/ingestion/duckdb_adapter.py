@@ -86,6 +86,7 @@ class DuckDBIngestor:
                 city VARCHAR,
                 id BIGINT,
                 timestamp TIMESTAMPTZ,
+                obs_valid_time TIMESTAMPTZ,
                 temp_c DOUBLE,
                 humidity DOUBLE,
                 wind_kph DOUBLE,
@@ -98,6 +99,11 @@ class DuckDBIngestor:
                 PRIMARY KEY (city, timestamp)
             )
         """)
+        # Migration: add obs_valid_time to existing DuckDB tables (C-2 fix)
+        try:
+            conn.execute("ALTER TABLE observations ADD COLUMN obs_valid_time TIMESTAMPTZ")
+        except Exception:
+            pass  # Column already exists
         # forecast_snapshots
         conn.execute("""
             CREATE TABLE IF NOT EXISTS forecast_snapshots (
@@ -249,6 +255,14 @@ class DuckDBIngestor:
         # Parse timestamp columns
         if ts_col and ts_col in df.columns:
             df[ts_col] = pd.to_datetime(df[ts_col], utc=True)
+
+        # Parse additional known timestamp columns (not used for incremental filter)
+        extra_ts_cols = {
+            "observations": ["obs_valid_time"],
+        }
+        for col in extra_ts_cols.get(table, []):
+            if col in df.columns:
+                df[col] = pd.to_datetime(df[col], utc=True)
 
         return df
 
