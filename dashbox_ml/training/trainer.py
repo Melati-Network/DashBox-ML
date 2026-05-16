@@ -1,10 +1,11 @@
 """Training pipeline: train ML models with time-series cross-validation."""
 
+import itertools
 import json
 import logging
 import pickle
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 import lightgbm as lgb
 import numpy as np
@@ -155,14 +156,19 @@ class Trainer:
         adaptive_window: bool = True,
         min_train_days: float = 7,
         max_train_days: float = 60,
-    ) -> List[Tuple[pd.DataFrame, pd.DataFrame]]:
-        """Generate walk-forward cross-validation splits.
+        max_folds: Optional[int] = None,
+    ) -> Iterator[Tuple[pd.DataFrame, pd.DataFrame]]:
+        """Generate walk-forward cross-validation splits (lazy generator).
         
-        Returns list of (train_df, test_df) tuples.
+        Yields one (train_df, test_df) tuple at a time to avoid OOM.
         
         If adaptive_window=True, train_days is computed as:
             min(max_train_days, max(min_train_days, data_span - test_days - 1))
         This ensures WF CV activates as soon as data span exceeds test_days + min_train_days.
+        
+        Args:
+            max_folds: Hard cap on number of folds to yield (None = unlimited).
+                       Recommended: 12 for long time spans.
         """
         df = df.sort_values("timestamp").reset_index(drop=True)
         min_ts = df["timestamp"].min()
@@ -180,14 +186,19 @@ class Trainer:
                 f"Falling back to single time split."
             )
             train_df, test_df = self.time_split(df, split_ratio=0.7)
-            return [(train_df, test_df)]
+            yield (train_df, test_df)
+            return
 
-        splits = []
         current_start = min_ts
         fold = 0
+        emitted = 0
         test_periods: List[Tuple[pd.Timestamp, pd.Timestamp]] = []
 
         while True:
+            if max_folds is not None and emitted >= max_folds:
+                logger.info(f"Max folds ({max_folds}) reached, stopping CV generation")
+                break
+
             train_end = current_start + pd.Timedelta(days=train_days)
             test_end = train_end + pd.Timedelta(days=test_days)
 
@@ -214,19 +225,20 @@ class Trainer:
                 f"Walk-forward fold {fold}: train={len(train_fold):,} ({train_fold['timestamp'].min()} -> {train_fold['timestamp'].max()}), "
                 f"test={len(test_fold):,} ({test_fold['timestamp'].min()} -> {test_fold['timestamp'].max()})"
             )
-            splits.append((train_fold, test_fold))
+            yield (train_fold, test_fold)
+            emitted += 1
             test_periods.append((train_end, test_end))
 
             current_start += pd.Timedelta(days=step_days)
             fold += 1
 
-        if not splits:
+        if emitted == 0:
             logger.warning("No valid walk-forward folds generated, falling back to time split")
             train_df, test_df = self.time_split(df, split_ratio=0.7)
-            return [(train_df, test_df)]
+            yield (train_df, test_df)
+            return
 
-        logger.info(f"Walk-forward active: {len(splits)} fold(s)")
-        return splits
+        logger.info(f"Walk-forward active: {emitted} fold(s)")
 
     def train_cv(
         self,
@@ -237,13 +249,18 @@ class Trainer:
         """Train with cross-validation and return averaged metrics.
         
         Returns dict with per-fold metrics and aggregate means.
+        Consumes walk-forward splits lazily to avoid OOM.
         """
         if cv_strategy == "walk_forward":
             splits = self.walk_forward_splits(df, **cv_kwargs)
-            if len(splits) > 1:
-                logger.info(f"Walk-forward active: {len(splits)} fold(s)")
+            # Peek at first element to determine WF vs fallback without materialising all folds
+            first = next(splits, None)
+            if first is None:
+                # Should not happen — generator always yields at least one split
+                split_ratio = cv_kwargs.get("split_ratio", 0.7)
+                splits = [self.time_split(df, split_ratio=split_ratio)]
             else:
-                logger.info("Fallback to time-split")
+                splits = itertools.chain([first], splits)
         elif cv_strategy == "time_split":
             split_ratio = cv_kwargs.get("split_ratio", 0.7)
             splits = [self.time_split(df, split_ratio=split_ratio)]
@@ -254,9 +271,11 @@ class Trainer:
         best_test_metric = -float("inf")
         best_model = None
         best_features = None
+        cv_folds = 0
 
         for fold_idx, (train_df, test_df) in enumerate(splits):
-            logger.info(f"=== CV Fold {fold_idx + 1}/{len(splits)} ===")
+            cv_folds += 1
+            logger.info(f"=== CV Fold {fold_idx + 1} ===")
             # Per-fold imputation: only from this fold's training data
             # (prevents look-ahead: fold 1 must not see fold N's statistics)
             self.fit_imputation(train_df)
@@ -272,9 +291,14 @@ class Trainer:
                 best_model = self.model
                 best_features = self._select_features(train_df)
 
+        if cv_folds > 1:
+            logger.info(f"Walk-forward active: {cv_folds} fold(s)")
+        else:
+            logger.info("Fallback to time-split")
+
         # Aggregate metrics
         aggregate = self._aggregate_cv_metrics(all_metrics)
-        aggregate["cv_folds"] = len(splits)
+        aggregate["cv_folds"] = cv_folds
         aggregate["cv_strategy"] = cv_strategy
 
         # If multiple folds, retrain final model on all data with a validation holdout

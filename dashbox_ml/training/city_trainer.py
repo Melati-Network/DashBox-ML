@@ -169,10 +169,11 @@ class CityTrainer:
                 wf_kwargs = {
                     "train_days": self.training_config.get("rolling_train_days", 60),
                     "test_days": self.training_config.get("rolling_test_days", 7),
-                    "step_days": self.training_config.get("rolling_step_days", 7),
+                    "step_days": self.training_config.get("rolling_step_days", 14),
                     "adaptive_window": adaptive,
                     "min_train_days": self.training_config.get("min_train_days", 7),
                     "max_train_days": self.training_config.get("max_train_days", 60),
+                    "max_folds": self.training_config.get("max_folds", 12),
                 }
                 metrics = trainer.train_cv(valid_df, cv_strategy="walk_forward", **wf_kwargs)
             else:

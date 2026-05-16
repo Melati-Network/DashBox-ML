@@ -272,8 +272,9 @@ class DuckDBIngestor:
         # Register DataFrame as temporary view and insert
         conn.register("df_temp", df)
 
-        # Use INSERT OR REPLACE for idempotency (PRIMARY KEY handles dedup)
-        conn.execute(f"INSERT OR REPLACE INTO {table} SELECT * FROM df_temp")
+        # Use INSERT OR REPLACE BY NAME for idempotency (PRIMARY KEY handles dedup).
+        # BY NAME prevents silent corruption when column order differs (fresh DBs).
+        conn.execute(f"INSERT OR REPLACE INTO {table} BY NAME SELECT * FROM df_temp")
         conn.unregister("df_temp")
         conn.close()
 

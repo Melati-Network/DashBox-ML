@@ -16,9 +16,10 @@ from dashbox_ml.utils.config import load_config
 
 logger = logging.getLogger(__name__)
 
-# RAM thresholds
-RAM_PER_WORKER_GB = 2.0
+# RAM thresholds — conservative for 1-year data span with lazy generators
+RAM_PER_WORKER_GB = 3.5
 RAM_MIN_AVAILABLE_GB = 2.0
+MAX_WORKERS_CAP = 3
 
 
 def _train_city_worker(
@@ -60,8 +61,9 @@ class MultiCityOrchestrator:
         if max_workers is None:
             available_gb = psutil.virtual_memory().available / (1024 ** 3)
             max_workers = max(1, int(available_gb // RAM_PER_WORKER_GB))
-            # Cap at CPU count for sanity
+            # Cap at CPU count for sanity, then at hard cap
             max_workers = min(max_workers, psutil.cpu_count(logical=False) or 4)
+            max_workers = min(max_workers, MAX_WORKERS_CAP)
             logger.info(f"Auto-detected max_workers={max_workers} (available RAM={available_gb:.1f} GB)")
         self.max_workers = max_workers
 

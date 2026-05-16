@@ -84,7 +84,7 @@ def test_city_label_vs_old_oracle():
         _make_rich_city_db(db_path, n_ticks=100)
 
         # --- Old path: Aligner + LabelGenerator ---
-        aligner = Aligner(raw_data_path=str(db_path.parent), observation_window_minutes=6)
+        aligner = Aligner(raw_data_path=str(db_path.parent))
         aligned = aligner.process_city(db_path)
         assert aligned is not None and not aligned.empty
         old_labels = LabelGenerator().generate(aligned)
@@ -96,7 +96,6 @@ def test_city_label_vs_old_oracle():
             duckdb_dir / "testcity.duckdb",
             feature_dir,
             registry_dir,
-            observation_window_minutes=6,
         ).run()
         gen = CityLabelGenerator(
             "testcity",

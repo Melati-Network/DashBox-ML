@@ -66,9 +66,6 @@ def main():
             duckdb_path=duckdb_path,
             cache_dir=cache_dir,
             registry_dir=registry_dir,
-            observation_window_minutes=config.to_dict().get("data", {}).get(
-                "observation_window_minutes", 6
-            ),
         )
         n = engine.run(force_full=args.full)
         total_rows += n

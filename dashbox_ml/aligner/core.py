@@ -152,11 +152,8 @@ class Aligner:
         ).dt.total_seconds() / 60.0
         aligned = aligned.drop(columns=["obs_time"], errors="ignore")
 
-        # Filter out observations that are too old (> observation_window_minutes)
-        aligned = aligned[
-            (aligned["obs_lag_minutes"].isna()) |
-            (aligned["obs_lag_minutes"] <= self.observation_window_minutes)
-        ].copy()
+        # NOTE: obs_lag_minutes is kept as a soft feature for the model.
+        # No hard filter is applied — the model learns from obs_recency.
 
         # --- Step 4: As-of join forecast_snapshots ---
         if not forecast_snapshots.empty:

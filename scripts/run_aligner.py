@@ -29,10 +29,7 @@ def main():
     output_name = config.get("aligner", {}).get("output_name", "aligned_snapshots.parquet")
     output_path = Path(output_dir) / output_name
 
-    aligner = Aligner(
-        raw_data_path=raw_data,
-        observation_window_minutes=config.get("data", {}).get("observation_window_minutes", 2),
-    )
+    aligner = Aligner(raw_data_path=raw_data)
 
     df = aligner.process_all(chunk_size=config.get("aligner", {}).get("chunk_size_cities", 10))
     aligner.save(df, str(output_path))

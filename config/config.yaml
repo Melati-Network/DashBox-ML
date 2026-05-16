@@ -15,7 +15,9 @@ paths:
 
 data:
   cities_config: "config/cities.yaml"
-  observation_window_minutes: 6
+  # observation_window_minutes is DEPRECATED — obs_lag_minutes is now a soft
+  # feature learned by the model, not a hard filter.
+  # observation_window_minutes: null
   forecast_asof: true
   
   # Tables to read from each city DB
@@ -104,7 +106,7 @@ models:
     num_leaves: 31
     max_depth: 6
     verbose: -1
-    num_boost_round: 500
+    num_boost_round: 300
     early_stopping_rounds: 30
   
   m3_return_2h:
@@ -133,7 +135,7 @@ models:
     max_depth: 6
     feature_fraction: 0.7
     verbose: -1
-    num_boost_round: 500
+    num_boost_round: 300
     early_stopping_rounds: 30
   
   m5_regime:
@@ -144,7 +146,7 @@ models:
     num_leaves: 31
     max_depth: 6
     verbose: -1
-    num_boost_round: 500
+    num_boost_round: 300
     early_stopping_rounds: 30
   
   m6_is_winning:
@@ -155,7 +157,7 @@ models:
     num_leaves: 31
     max_depth: 6
     verbose: -1
-    num_boost_round: 500
+    num_boost_round: 300
     early_stopping_rounds: 30
   
   m7_is_impossible:
@@ -166,7 +168,7 @@ models:
     num_leaves: 31
     max_depth: 6
     verbose: -1
-    num_boost_round: 500
+    num_boost_round: 300
     early_stopping_rounds: 30
   
   m8_return_sign:
@@ -177,7 +179,7 @@ models:
     num_leaves: 31
     max_depth: 6
     verbose: -1
-    num_boost_round: 500
+    num_boost_round: 300
     early_stopping_rounds: 30
 
 training:
@@ -197,7 +199,8 @@ training:
   # Rolling window defaults (overridden by adaptive_window logic)
   rolling_train_days: 60
   rolling_test_days: 7
-  rolling_step_days: 7
+  rolling_step_days: 14
+  max_folds: 12           # Hard cap on CV folds (prevents ~43 folds @ 1 year)
   
   # Global vs per-city model
   model_scope: "global"  # "global" or "per_city"

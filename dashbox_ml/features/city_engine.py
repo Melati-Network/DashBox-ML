@@ -36,12 +36,14 @@ class CityFeatureEngine:
         duckdb_path: Path,
         cache_dir: Path,
         registry_dir: Path,
-        observation_window_minutes: int = 6,
+        observation_window_minutes: Optional[int] = None,
     ):
         self.city = city
         self.duckdb_path = Path(duckdb_path)
         self.cache_dir = Path(cache_dir)
         self.registry_dir = Path(registry_dir)
+        # DEPRECATED: observation_window_minutes is no longer used as a hard
+        # filter. obs_lag_minutes is kept as a soft feature for the model.
         self.observation_window_minutes = observation_window_minutes
         self.overlap = MAX_ROLLING_WINDOW
 
@@ -240,18 +242,14 @@ class CityFeatureEngine:
         return df
 
     def _prepare_for_factory(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Apply aligner post-processing (lag filter, derived columns)."""
-        # Observation lag filter (matches aligner)
+        """Apply aligner post-processing (lag as soft feature, derived columns)."""
+        # Observation lag — kept as a soft feature (no hard filter)
         if "obs_time" in df.columns:
             df["obs_lag_minutes"] = (
                 df["timestamp"] - df["obs_time"]
             ).dt.total_seconds() / 60.0
-            df = df[
-                (df["obs_lag_minutes"].isna())
-                | (df["obs_lag_minutes"] <= self.observation_window_minutes)
-            ].copy()
         else:
-            df["obs_lag_minutes"] = pd.Series(dtype=float)
+            df["obs_lag_minutes"] = pd.Series(dtype=float, index=df.index)
 
         # Forecast lag
         if "fc_fetched_at" in df.columns:

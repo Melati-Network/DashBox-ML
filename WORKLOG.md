@@ -122,9 +122,175 @@
 
 ---
 
-## Next: Phase 2 (Execution Layer)
+---
 
-Pending 30-day data collection (P0.1). Once data is ready:
-- P1.4: Full pipeline run on 30 days
-- P1.5: Model sanity check (verify AUC realistic)
-- Phase 2: Live execution layer, position sizing, order routing
+## Phase 2 — DuckDB + Per-City Architecture Refactor (v2.0.0)
+
+**Date**: 2026-05-16  
+**Branch**: `main`  
+**Commit range**: `d1abee3..d62d715`  
+**Tests**: 48/48 PASS (all suites)
+
+---
+
+### 🏗️ Architecture Overview
+
+```
+Collector VPS (unchanged)
+    │  data/<city>.db  (SQLite, 15-min snapshots)
+    ▼
+┌─────────────────────────────────────────────────────────────────┐
+│  Phase 1: INGESTION — DuckDB per city                           │
+│    Read: data/<city>.db  →  pipeline/db/<city>.duckdb            │
+│    Mode: incremental (detect MAX(timestamp), query delta)        │
+│    Bug fix: ISO8601 timestamp for SQLite TEXT comparison         │
+├─────────────────────────────────────────────────────────────────┤
+│  Phase 2: FEATURES — CityFeatureEngine                          │
+│    Input:  pipeline/db/<city>.duckdb                            │
+│    SQL: ASOF JOINs (ticks←obs←forecasts←hourly)                 │
+│    Output: pipeline/features/<city>_features.parquet             │
+│    Incremental: 12h query window, 6h cache overlap               │
+│    Frozen rows supply history for rolling boundary               │
+├─────────────────────────────────────────────────────────────────┤
+│  Phase 3: LABELS — CityLabelGenerator                           │
+│    Input:  pipeline/features/<city>_features.parquet            │
+│    Merge: DuckDB resolutions (winning_bin, actual_temp)          │
+│    Output: pipeline/labels/<city>_labels.parquet                 │
+│    Overlap: 5h (max horizon 4h + 1h buffer)                      │
+├─────────────────────────────────────────────────────────────────┤
+│  Phase 4: TRAINING — CityTrainer + MultiCityOrchestrator        │
+│    Input:  pipeline/labels/<city>_labels.parquet                │
+│    Output: models/<city>/m{1-8}.pkl + registry.json             │
+│    Float32, walk-forward CV, per-fold imputation                 │
+│    Parallel: ProcessPoolExecutor, RAM guard (2GB/worker)        │
+│    Atomic writes: temp dir → move                                 │
+├─────────────────────────────────────────────────────────────────┤
+│  Phase 5: INFERENCE — CityInferenceEngine + Dispatcher          │
+│    Input:  snapshot row with feature columns                     │
+│    Load:   models/<city>/registry.json (lazy, cached)            │
+│    Predict: M1-M8 → pred_* columns per city                      │
+│    Fuse:   FusionEngine (cascading multiplicative score)         │
+│    Output: BUY_YES / NO_TRADE decisions                          │
+│    Memory: max_cached_cities with FIFO eviction                  │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### Phase 1: DuckDB Ingestion Adapter ✅
+
+| Task | File | Key Detail |
+|------|------|------------|
+| DuckDBIngestor | `dashbox_ml/ingestion/duckdb_adapter.py` | Incremental delta ingestion |
+| ISO8601 fix | `duckdb_adapter.py:_read_sqlite_table` | `'T' (84) > ' ' (32)` — lexicographic bug |
+| CLI | `scripts/run_ingestion.py` | `--city`, `--full` flags |
+| Tests | `tests/test_ingestion.py` (5 tests) | idempotency, exact boundary, incremental append |
+
+**Bug discovered**: Old `%Y-%m-%d %H:%M:%S` format broke SQLite TEXT comparison because `'T' > ' '`. Fixed with `isoformat()`.
+
+---
+
+### Phase 2: CityFeatureEngine ✅
+
+| Task | File | Key Detail |
+|------|------|------------|
+| SQL ASOF JOINs | `city_engine.py:_query_aligned` | ticks←observations←forecast_snapshots←hourly |
+| Incremental cache | `city_engine.py:run` | 6h overlap, frozen rows for rolling history |
+| FeatureFactory reuse | `factory.py` | Exact parity (no duplication of logic) |
+| fc_hourly_* fix | — | Old aligner used `ticks.id` as `snapshot_id` (bug). New code uses correct `forecast_snapshots.id` |
+| Tests | `tests/test_features_duckdb.py` (4 tests) | vs old oracle, incremental correctness, idempotent |
+
+**Caveat addressed**: Overlap truncation — query 12h, drop 6h, frozen rows supply backward history for rolling features at boundary.
+
+---
+
+### Phase 3: CityLabelGenerator ✅
+
+| Task | File | Key Detail |
+|------|------|------------|
+| Resolution merge | `city_generator.py:_merge_resolutions` | DuckDB resolutions → winning_bin, actual_temp_c |
+| LabelGenerator reuse | `generator.py` | Exact parity (returns, drawdown, regime, is_impossible) |
+| Incremental | `city_generator.py:run` | 5h overlap (max horizon 4h + 1h) |
+| Duplicate guard | `_merge_resolutions` | Drop stale columns before merge to avoid duplicate |
+| Parquet pushdown | `_read_features` | `pd.read_parquet(filters=...)` for efficiency |
+| Tests | `tests/test_labels_percity.py` (5 tests) | vs old oracle, cross-bin no leakage, incremental |
+
+---
+
+### Phase 4: CityTrainer + MultiCityOrchestrator ✅
+
+| Task | File | Key Detail |
+|------|------|------------|
+| Per-city training | `city_trainer.py` | M1-M8 from cached labels, float32, walk-forward CV |
+| Atomic writes | `city_trainer.py:_train_single` | temp dir → shutil.move |
+| Per-city registry | `models/<city>/registry.json` | metrics, n_rows, n_days, trained_at |
+| Parallel orchestrator | `orchestrator.py` | ProcessPoolExecutor, auto worker limit |
+| RAM guard | `_wait_for_ram` | Pause if available < 2GB |
+| LightGBM threads | `params["num_threads"]=2` | Prevent CPU contention |
+| Tests | `tests/test_training_percity.py` (6 tests) | deterministic, vs old oracle, parallel safety |
+
+**Test improvements (post-audit)**: registry content validation, force retrain, insufficient rows skip.
+
+---
+
+### Phase 5: CityInferenceEngine + Dispatcher ✅
+
+| Task | File | Key Detail |
+|------|------|------------|
+| Model cache | `city_engine.py:_load_models` | Lazy load on first call, kept in memory |
+| Prediction parity | `city_engine.py:_predict_single` | Identical logic to MultiModelInference |
+| Fusion per city | `fusion.py` | Reused without modification |
+| Dispatcher routing | `dispatcher.py` | Group by city, route to correct engine |
+| HIGH-only filter | `dispatcher.py:generate_decisions` | Sprint 6 guard preserved |
+| Memory management | `dispatcher.py` | `max_cached_cities` with FIFO eviction, `clear_cache()` |
+| Tests | `tests/test_inference_percity.py` (7 tests) | vs old parity, cache, missing city, batch, eviction |
+
+---
+
+### Test Summary
+
+| Suite | Tests | Status |
+|-------|-------|--------|
+| test_backtest | 8 | ✅ PASS |
+| test_features_duckdb | 4 | ✅ PASS |
+| test_ingestion | 5 | ✅ PASS |
+| test_labels_percity | 5 | ✅ PASS |
+| test_pipeline | 13 | ✅ PASS |
+| test_training_percity | 6 | ✅ PASS |
+| test_inference_percity | 7 | ✅ PASS |
+| **Total** | **48** | **✅ ALL PASS** |
+
+---
+
+### Real-Data End-to-End (Amsterdam)
+
+| Stage | Rows / Models | Time |
+|-------|--------------|------|
+| Ingestion | +6,675 rows → 0 on re-run | <1s |
+| Features | +1,734 rows → 0 on re-run | ~0.3s |
+| Labels | +1,734 rows → 0 on re-run | ~0.1s |
+| Training | 5 models (m1/m2 skipped — no resolution yet) | ~2s |
+| Inference | 0 BUY_YES (expected, no M1 + M4/M8 block) | ~0.2s |
+
+---
+
+### Commits on `main` (8 total)
+
+```
+d62d715 feat(inference): memory management — cache eviction + clear_cache
+35d4c67 feat(inference): CityInferenceEngine + InferenceDispatcher
+139b94e test(training): add registry validation, force retrain, skip tests
+178c8b8 feat(training): CityTrainer + MultiCityOrchestrator
+ff8a5de feat(labels): CityLabelGenerator per-city with incremental cache
+a7c21f9 fix(features): overlap truncation + test gap
+0e20579 feat(features): CityFeatureEngine with DuckDB ASOF JOINs
+3fd423a feat(ingestion): DuckDB per-city adapter with incremental delta ingestion
+```
+
+---
+
+## Next: Model Validation on 30-Day Data
+
+- P1.4: Full pipeline run on 30 days (all 51 cities)
+- P1.5: Model sanity check — verify AUC realistic, no overfitting
+- P1.6: M1/M2 activation once first resolution data arrives (~30 May)

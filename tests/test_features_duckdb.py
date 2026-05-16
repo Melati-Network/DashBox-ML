@@ -253,7 +253,7 @@ def test_city_engine_vs_feature_factory_oracle():
         _make_rich_city_db(db_path, n_ticks=100)
 
         # --- Old path: Aligner + FeatureFactory ---
-        aligner = Aligner(raw_data_path=str(db_path.parent), observation_window_minutes=6)
+        aligner = Aligner(raw_data_path=str(db_path.parent))
         aligned = aligner.process_city(db_path)
         assert aligned is not None and not aligned.empty
         old_features = FeatureFactory().transform(aligned)
@@ -267,7 +267,6 @@ def test_city_engine_vs_feature_factory_oracle():
             duckdb_path=duckdb_dir / "testcity.duckdb",
             cache_dir=cache_dir,
             registry_dir=registry_dir,
-            observation_window_minutes=6,
         )
         engine.run()
         new_features = engine.get_cached_df()
