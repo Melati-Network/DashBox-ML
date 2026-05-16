@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import pickle
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -52,7 +53,7 @@ class InferenceEngine:
             return pd.Series(1.0, index=df.index)
 
     def _prepare_features(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Extract and clean feature matrix."""
+        """Extract and clean feature matrix using training-time imputation values."""
         # Load feature names from model if available
         if self.feature_cols is None:
             # Try to infer from model
@@ -71,9 +72,20 @@ class InferenceEngine:
                 self.feature_cols = [c for c in numeric if not any(p in c for p in exclude)]
 
         X = df[self.feature_cols].copy()
-        for col in X.columns:
-            if X[col].isna().any():
-                X[col] = X[col].fillna(X[col].median())
+
+        # Load training-time imputation values to avoid train/serve skew
+        imp_path = str(self.model_path).replace(".pkl", "_imputation.json")
+        if os.path.exists(imp_path):
+            with open(imp_path) as f:
+                imputation_values = json.load(f)
+            for col, val in imputation_values.items():
+                if col in X.columns and X[col].isna().any():
+                    X[col] = X[col].fillna(val)
+        else:
+            logger.warning("No imputation file found, using batch median (train/serve skew risk)")
+            for col in X.columns:
+                if X[col].isna().any():
+                    X[col] = X[col].fillna(X[col].median())
         return X
 
     def predict(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -91,8 +103,26 @@ class InferenceEngine:
         return df
 
     def generate_decisions(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Generate per-bin trading decisions."""
+        """Generate per-bin trading decisions.
+        
+        Phase 1 scope: HIGH markets only. Non-HIGH markets are filtered out
+        because the Gaussian CDF direction assumes P(Temp >= bin).
+        """
         df = self.predict(df)
+
+        # Phase 1: HIGH markets only
+        if "market_type" in df.columns:
+            non_high = df["market_type"] != "HIGH"
+            n_non_high = non_high.sum()
+            if n_non_high > 0:
+                logger.warning(
+                    f"Filtering out {n_non_high:,} non-HIGH market rows "
+                    "(Phase 1 only supports HIGH markets)"
+                )
+                df = df[~non_high].copy()
+            if df.empty:
+                logger.warning("No HIGH markets in decisions")
+                return df
 
         # Compute per-bin model probability using Gaussian CDF
         # For HIGH markets: P(Tmax >= bin) = 1 - Phi((bin - pred) / sigma)

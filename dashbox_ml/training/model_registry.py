@@ -2,7 +2,7 @@
 
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -49,7 +49,7 @@ class ModelRegistry:
             "file_path": file_path,
             "feature_count": feature_count,
             "params": params or {},
-            "trained_at": datetime.utcnow().isoformat(),
+            "trained_at": datetime.now(timezone.utc).isoformat(),
             "is_active": 0,
         }
         self.entries.append(entry)

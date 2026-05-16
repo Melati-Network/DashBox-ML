@@ -138,3 +138,34 @@ def test_metrics_no_valid_returns():
     df = pd.DataFrame({"net_return": [np.nan, np.nan], "pnl": [0, 0], "drawdown": [0, 0]})
     summary = compute_metrics(df)
     assert "error" in summary
+
+
+def test_backtest_multi_city_multi_bin():
+    """Backtest with interleaved cities and bins must not assume single group."""
+    engine = BacktestEngine()
+    # Interleave A/B and bin 1/2
+    df = pd.DataFrame({
+        "timestamp": pd.date_range("2024-01-01", periods=8, freq="30min", tz="UTC"),
+        "city":     ["A", "B", "A", "B", "A", "B", "A", "B"],
+        "bin":      [ 1,   1,   2,   2,   1,   1,   2,   2 ],
+        "signal":   ["BUY_YES"] * 8,
+        "best_bid": [0.18] * 8,
+        "best_ask": [0.20] * 8,
+        "bid_depth": [200] * 8,
+        "ask_depth": [200] * 8,
+        "spread_pct": [0.10] * 8,
+        "net_edge": [0.15] * 8,
+        "label_realized_return_2h": [0.05, -0.03, 0.08, -0.02, 0.10, -0.05, 0.06, -0.01],
+    })
+
+    trades = engine.run(df)
+    assert len(trades) == 8
+    # All passed filters
+    assert trades["is_win"].sum() == 4  # 4 positive returns
+
+    # Verify each city's returns are correctly assigned
+    for i, row in df.iterrows():
+        trade_row = trades.iloc[i]
+        expected_net = row["label_realized_return_2h"] - 0.01 - 0.0025
+        assert trade_row["net_return"] == pytest.approx(expected_net, abs=1e-6), \
+            f"Row {i} ({row['city']}/{row['bin']}) net_return mismatch"

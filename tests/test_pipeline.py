@@ -257,3 +257,79 @@ def test_imputation_uses_train_median_only():
     assert X_test["feature_a"].iloc[-1] == 1.5, (
         f"Test NaN must be filled with train median (1.5), got {X_test['feature_a'].iloc[-1]}"
     )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CRITICAL regression guard — added 2026-05-16 (Sprint 0)
+# Verifies label values align by (city, bin, timestamp), not by accidental index.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_label_generator_value_correctness():
+    """CRITICAL: label_realized_return_2h must align by (city, bin, timestamp).
+    
+    Regression guard for index-misalignment bug where merge_asof sorted rows
+    by target_time and returned a Series whose index no longer matched df.
+    """
+    df = pd.DataFrame({
+        "city":      ["A", "A", "A", "A", "B", "B", "B", "B"],
+        "bin":       [ 1,   1,   1,   1,   1,   1,   1,   1 ],
+        "timestamp": pd.to_datetime([
+            "2024-01-01 00:00", "2024-01-01 02:00", "2024-01-01 04:00", "2024-01-01 06:00",
+            "2024-01-01 00:00", "2024-01-01 02:00", "2024-01-01 04:00", "2024-01-01 06:00",
+        ], utc=True),
+        "best_bid":  [0.18, 0.22, 0.26, 0.30, 0.10, 0.12, 0.14, 0.16],
+        "best_ask":  [0.20, 0.24, 0.28, 0.32, 0.11, 0.13, 0.15, 0.17],
+    })
+
+    gen = LabelGenerator(return_horizons=["2h"])
+    labeled = gen.generate(df)
+
+    # Rows with clear future prices (not edge-effect rows)
+    # A/1/00:00: buy@0.20 → sell@0.22 (t+2h)
+    assert labeled.loc[0, "label_realized_return_2h"] == pytest.approx(0.10, abs=1e-10)
+    # A/1/02:00: buy@0.24 → sell@0.26 (t+2h)
+    assert labeled.loc[1, "label_realized_return_2h"] == pytest.approx(0.083333333, abs=1e-6)
+
+    # B/1/00:00: buy@0.11 → sell@0.12 (t+2h)
+    assert labeled.loc[4, "label_realized_return_2h"] == pytest.approx(0.090909091, abs=1e-6)
+    # B/1/02:00: buy@0.13 → sell@0.14 (t+2h)
+    assert labeled.loc[5, "label_realized_return_2h"] == pytest.approx(0.076923077, abs=1e-6)
+
+    # Edge-effect sanity: A/1/04:00 and B/1/04:00 have no true future price,
+    # but merge_asof backward falls back to the latest lookup_time <= target_time.
+    # The key check is that A does NOT pull from B and vice versa.
+    a_0400 = labeled.loc[2, "label_realized_return_2h"]
+    b_0400 = labeled.loc[6, "label_realized_return_2h"]
+    # A's future bid at 04:00+2h comes from A's own data (bid@06:00=0.30)
+    # ret = (0.30 - 0.28) / 0.28 = +0.0714
+    assert a_0400 == pytest.approx(0.071428571, abs=1e-6), \
+        f"A/1/04:00 edge ret mismatch (cross-city leak?), got {a_0400}"
+    # B's future bid at 04:00+2h comes from B's own data (bid@06:00=0.16)
+    # ret = (0.16 - 0.15) / 0.15 = +0.0667
+    assert b_0400 == pytest.approx(0.066666667, abs=1e-6), \
+        f"B/1/04:00 edge ret mismatch (cross-city leak?), got {b_0400}"
+
+
+def test_label_generator_no_cross_city_leakage():
+    """CRITICAL: future_price for city A must never come from city B."""
+    # City A has prices 10× higher than city B.
+    # If cross-city leakage exists, A's returns will be wildly wrong.
+    df = pd.DataFrame({
+        "city":      ["A", "A", "B", "B"],
+        "bin":       [1, 1, 1, 1],
+        "timestamp": pd.to_datetime([
+            "2024-01-01 00:00", "2024-01-01 02:00",
+            "2024-01-01 00:00", "2024-01-01 02:00",
+        ], utc=True),
+        "best_bid":  [0.90, 0.95, 0.09, 0.10],
+        "best_ask":  [1.00, 1.05, 0.10, 0.11],
+    })
+
+    gen = LabelGenerator(return_horizons=["2h"])
+    labeled = gen.generate(df)
+
+    # A/1/00:00: buy@1.00 → sell@0.95 → ret=-0.05
+    assert labeled.loc[0, "label_realized_return_2h"] == pytest.approx(-0.05, abs=1e-10)
+    # B/1/00:00: buy@0.10 → sell@0.10 → ret=0.0
+    assert labeled.loc[2, "label_realized_return_2h"] == pytest.approx(0.0, abs=1e-10)

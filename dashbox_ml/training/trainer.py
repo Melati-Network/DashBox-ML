@@ -250,10 +250,6 @@ class Trainer:
         else:
             raise ValueError(f"Unknown cv_strategy: {cv_strategy}")
 
-        # Fit imputation once on all training data to avoid per-split leakage
-        all_train = pd.concat([train_df for train_df, _ in splits]).drop_duplicates()
-        self.fit_imputation(all_train)
-
         all_metrics = []
         best_test_metric = -float("inf")
         best_model = None
@@ -261,6 +257,9 @@ class Trainer:
 
         for fold_idx, (train_df, test_df) in enumerate(splits):
             logger.info(f"=== CV Fold {fold_idx + 1}/{len(splits)} ===")
+            # Per-fold imputation: only from this fold's training data
+            # (prevents look-ahead: fold 1 must not see fold N's statistics)
+            self.fit_imputation(train_df)
             metrics = self.train(train_df, test_df)
             all_metrics.append(metrics)
 
@@ -286,8 +285,8 @@ class Trainer:
             val_ts = df["timestamp"].quantile(0.9)
             train_full = df[df["timestamp"] <= val_ts]
             val_full = df[df["timestamp"] > val_ts]
-            # Recompute imputation on full data for final model
-            self.fit_imputation(df)
+            # Recompute imputation on train_full only (exclude val holdout)
+            self.fit_imputation(train_full)
             full_metrics = self.train(train_full, val_full)
             aggregate["final_train_metrics"] = full_metrics
 

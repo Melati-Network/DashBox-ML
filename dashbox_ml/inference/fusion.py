@@ -67,7 +67,9 @@ class FusionEngine:
         # M8: filter to positive return sign
         if "pred_m8_return_sign_class" in df.columns:
             m8_weight = self.fusion.get("m8_weight", 1.0)
-            m8_positive = (df["pred_m8_return_sign_class"] == df["pred_m8_return_sign_class"].max()).astype(float)
+            # Class encoding: -1=negative, 0=neutral, 1=positive
+            # Only treat explicit +1 as "positive return predicted"
+            m8_positive = (df["pred_m8_return_sign_class"] == 1).astype(float)
             m8_passed = m8_positive > 0
             df["fusion_score"] *= np.where(m8_passed, m8_weight, 0.0)
             breakdown["blocked_by_m8"] = int((~m8_passed).sum())

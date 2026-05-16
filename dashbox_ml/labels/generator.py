@@ -40,6 +40,9 @@ class LabelGenerator:
         """For each row, find the price at (timestamp + horizon) for same city+bin.
         
         Uses merge_asof for efficient lookup.
+        
+        CRITICAL: preserves original row order so that alignment with df is correct.
+        merge_asof sorts by target_time internally; we restore original order via row_id.
         """
         # Create a lookup table: city, bin, timestamp -> price
         lookup = df[["city", "bin", "timestamp", price_col]].copy()
@@ -49,6 +52,8 @@ class LabelGenerator:
         # Create target times
         targets = df[["city", "bin", "timestamp", "best_ask"]].copy()
         targets["target_time"] = targets["timestamp"] + horizon
+        # Preserve original position so we can restore order after merge_asof
+        targets["row_id"] = targets.index
         targets = targets.sort_values("target_time")
 
         # Merge asof: for each target_time, find latest lookup_time <= target_time
@@ -60,6 +65,12 @@ class LabelGenerator:
             by=["city", "bin"],
             direction="backward",
         )
+
+        # Restore original order so index aligns with df.
+        # reset_index(drop=True) is required because sort_values reorders rows
+        # but does NOT reset the index labels; without this, pandas alignment
+        # pairs the wrong rows when the result is assigned back to df.
+        merged = merged.sort_values("row_id").reset_index(drop=True)
         return merged["future_price"]
 
     def generate(self, aligned_df: pd.DataFrame) -> pd.DataFrame:
