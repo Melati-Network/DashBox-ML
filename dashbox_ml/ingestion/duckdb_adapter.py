@@ -119,9 +119,15 @@ class DuckDBIngestor:
                 hourly_count BIGINT,
                 run_hour BIGINT,
                 age_hours DOUBLE,
+                forecast_content_hash VARCHAR,
                 PRIMARY KEY (city, id)
             )
         """)
+        # Migration: add forecast_content_hash to existing DuckDB tables
+        try:
+            conn.execute("ALTER TABLE forecast_snapshots ADD COLUMN forecast_content_hash VARCHAR")
+        except Exception:
+            pass  # Column already exists
         # forecast_hourly
         conn.execute("""
             CREATE TABLE IF NOT EXISTS forecast_hourly (

@@ -63,7 +63,8 @@ def _make_rich_city_db(db_path: Path, n_ticks: int = 100) -> None:
             low_peak_hour INTEGER,
             hourly_count INTEGER,
             run_hour INTEGER,
-            age_hours REAL
+            age_hours REAL,
+            forecast_content_hash TEXT
         )
     """)
     cursor.execute("""
@@ -150,8 +151,8 @@ def _make_rich_city_db(db_path: Path, n_ticks: int = 100) -> None:
     for i in range(3):
         ts = (base_ts + timedelta(hours=i)).isoformat().replace("+00:00", "")
         cursor.execute(
-            "INSERT INTO forecast_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (i, ts, target_date, 25.0 + i * 0.5, 26.0 + i * 0.3, 24.5 + i * 0.2, 14, 2, 24, 0, float(i)),
+            "INSERT INTO forecast_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (i, ts, target_date, 25.0 + i * 0.5, 26.0 + i * 0.3, 24.5 + i * 0.2, 14, 2, 24, 0, float(i), None),
         )
 
     # Insert forecast_hourly for each snapshot
@@ -191,7 +192,7 @@ def _make_rich_city_db(db_path: Path, n_ticks: int = 100) -> None:
 
 def test_city_engine_schema_and_smoke():
     """CityFeatureEngine should produce expected columns without crashing."""
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         db_path = Path(tmpdir) / "testcity.db"
         duckdb_dir = Path(tmpdir) / "duckdb"
         cache_dir = Path(tmpdir) / "features"
@@ -247,7 +248,7 @@ def test_city_engine_schema_and_smoke():
 
 def test_city_engine_vs_feature_factory_oracle():
     """CityFeatureEngine output should match FeatureFactory on same base data."""
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         db_path = Path(tmpdir) / "testcity.db"
         duckdb_dir = Path(tmpdir) / "duckdb"
         cache_dir = Path(tmpdir) / "features"
@@ -348,7 +349,7 @@ def test_city_engine_incremental_correctness():
     Uses n_ticks=500 (1000 min ~ 16.7h) so the dataset exceeds the 12h query
     window and truly exercises the incremental boundary.
     """
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         db_path = Path(tmpdir) / "testcity.db"
         duckdb_dir = Path(tmpdir) / "duckdb"
         cache_dir = Path(tmpdir) / "features"
@@ -428,7 +429,7 @@ def test_city_engine_incremental_correctness():
 
 def test_city_engine_idempotent():
     """Running twice with no new data should produce identical cache."""
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         db_path = Path(tmpdir) / "testcity.db"
         duckdb_dir = Path(tmpdir) / "duckdb"
         cache_dir = Path(tmpdir) / "features"
@@ -470,7 +471,7 @@ def test_obs_valid_time_lag_and_dedupe_oracle():
       - lag for 05:35 tick = 5 min
       - dedupe keeps first per (obs_valid_time, bin), drops 05:10 and 05:20 duplicates
     """
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         db_path = Path(tmpdir) / "testcity.db"
         duckdb_dir = Path(tmpdir) / "duckdb"
         cache_dir = Path(tmpdir) / "features"
@@ -522,7 +523,8 @@ def test_obs_valid_time_lag_and_dedupe_oracle():
                 low_peak_hour INTEGER,
                 hourly_count INTEGER,
                 run_hour INTEGER,
-                age_hours REAL
+                age_hours REAL,
+                forecast_content_hash TEXT
             )
         """)
         cursor.execute("""
@@ -607,8 +609,8 @@ def test_obs_valid_time_lag_and_dedupe_oracle():
 
         # Forecast snapshot
         cursor.execute(
-            "INSERT INTO forecast_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (0, valid_0500, "2024-01-02", 25.0, 26.0, 24.5, 14, 2, 24, 0, 1.5),
+            "INSERT INTO forecast_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (0, valid_0500, "2024-01-02", 25.0, 26.0, 24.5, 14, 2, 24, 0, 1.5, "hashA"),
         )
         for h in range(24):
             cursor.execute(
@@ -683,7 +685,7 @@ def test_ingestion_into_preexisting_duckdb_schema():
     """CRITICAL-2: Ingesting into a DuckDB created BEFORE obs_valid_time existed
     must not crash. The _ensure_schema migration should add the column."""
     import duckdb
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         db_path = Path(tmpdir) / "testcity.db"
         duckdb_dir = Path(tmpdir) / "duckdb"
         duckdb_dir.mkdir(parents=True, exist_ok=True)
@@ -738,7 +740,9 @@ def test_ingestion_into_preexisting_duckdb_schema():
         sqlite_conn.execute("""
             CREATE TABLE observations (
                 id INTEGER PRIMARY KEY, timestamp TEXT, obs_valid_time TEXT,
-                temp_c REAL, source TEXT
+                temp_c REAL, humidity REAL, wind_kph REAL, apparent_temp_c REAL,
+                source TEXT, cloudcover_pct REAL, shortwave_radiation REAL,
+                precipitation_mm REAL, pressure_msl REAL
             )
         """)
         sqlite_conn.execute("""
@@ -746,7 +750,7 @@ def test_ingestion_into_preexisting_duckdb_schema():
                 id INTEGER PRIMARY KEY, fetched_at TEXT, target_date TEXT,
                 ecmwf_peak REAL, gfs_peak REAL, icon_peak REAL, peak_hour INTEGER,
                 low_peak_hour INTEGER, hourly_count INTEGER, run_hour INTEGER,
-                age_hours REAL
+                age_hours REAL, forecast_content_hash TEXT
             )
         """)
         sqlite_conn.execute("""
@@ -789,12 +793,12 @@ def test_ingestion_into_preexisting_duckdb_schema():
             (1, ts, "tok1", 15.0, "YES", 0.3, 0.32, 100, 100, "{}", "{}"),
         )
         sqlite_conn.execute(
-            "INSERT INTO observations VALUES (?,?,?,?,?)",
-            (1, ts, ts, 20.0, "api"),
+            "INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (1, ts, ts, 20.0, 60.0, 10.0, 19.0, "api", 30.0, 200.0, 0.0, 1013.0),
         )
         sqlite_conn.execute(
-            "INSERT INTO forecast_snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (1, ts, "2024-01-02", 25.0, 26.0, 24.5, 14, 2, 24, 0, 1.5),
+            "INSERT INTO forecast_snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (1, ts, "2024-01-02", 25.0, 26.0, 24.5, 14, 2, 24, 0, 1.5, None),
         )
         sqlite_conn.execute(
             "INSERT INTO market_info VALUES (?,?,?,?,?)",
@@ -840,7 +844,7 @@ def test_ingestion_into_preexisting_duckdb_schema():
 def test_obs_lag_rowwise_coalesce():
     """MEDIUM-2: Rows with NULL obs_valid_time must fall back to obs_time row-wise."""
     import duckdb
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         db_path = Path(tmpdir) / "testcity.db"
         duckdb_dir = Path(tmpdir) / "duckdb"
         cache_dir = Path(tmpdir) / "features"
@@ -868,7 +872,7 @@ def test_obs_lag_rowwise_coalesce():
                 id INTEGER PRIMARY KEY, fetched_at TEXT, target_date TEXT,
                 ecmwf_peak REAL, gfs_peak REAL, icon_peak REAL, peak_hour INTEGER,
                 low_peak_hour INTEGER, hourly_count INTEGER, run_hour INTEGER,
-                age_hours REAL
+                age_hours REAL, forecast_content_hash TEXT
             )
         """)
         cursor.execute("""
@@ -931,8 +935,8 @@ def test_obs_lag_rowwise_coalesce():
         )
 
         cursor.execute(
-            "INSERT INTO forecast_snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (0, ts1, "2024-01-02", 25.0, 26.0, 24.5, 14, 2, 24, 0, 1.5),
+            "INSERT INTO forecast_snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (0, ts1, "2024-01-02", 25.0, 26.0, 24.5, 14, 2, 24, 0, 1.5, None),
         )
         cursor.execute(
             "INSERT INTO market_info VALUES (?,?,?,?,?)",
@@ -970,3 +974,295 @@ def test_obs_lag_rowwise_coalesce():
         lags = sorted(df["obs_lag_minutes"].tolist())
         assert lags[0] == 0.0, f"Expected lag 0, got {lags}"
         assert lags[1] == 10.0, f"Expected lag 10, got {lags}"
+
+
+def test_fc_issue_time_oracle():
+    """Oracle: 3 fetches with identical content → same fc_issue_time; lag rises monotonically.
+
+    Snapshot 0 (t=0h, hash="A") → issue_time = 0h
+    Snapshot 1 (t=3h, hash="A") → issue_time = 0h  (same content)
+    Snapshot 2 (t=6h, hash="A") → issue_time = 0h  (same content)
+    Snapshot 3 (t=9h, hash="B") → issue_time = 9h  (new content)
+
+    Ticks at 1h, 4h, 7h, 10h → lags = 1h, 4h, 7h, 1h (monoton for same hash).
+    """
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+        db_path = Path(tmpdir) / "testcity.db"
+        duckdb_dir = Path(tmpdir) / "duckdb"
+        cache_dir = Path(tmpdir) / "features"
+        registry_dir = Path(tmpdir) / "registry"
+
+        conn = sqlite3.connect(str(db_path))
+        cursor = conn.cursor()
+        for ddl in [
+            """CREATE TABLE ticks (id INTEGER PRIMARY KEY, timestamp TEXT, token_id TEXT,
+               bin REAL, side TEXT, best_bid REAL, best_ask REAL, bid_depth INTEGER,
+               ask_depth INTEGER, bids_json TEXT, asks_json TEXT)""",
+            """CREATE TABLE observations (id INTEGER PRIMARY KEY, timestamp TEXT,
+               obs_valid_time TEXT, temp_c REAL, humidity REAL, wind_kph REAL,
+               apparent_temp_c REAL, source TEXT, cloudcover_pct REAL,
+               shortwave_radiation REAL, precipitation_mm REAL, pressure_msl REAL)""",
+            """CREATE TABLE forecast_snapshots (
+               id INTEGER PRIMARY KEY, fetched_at TEXT, target_date TEXT,
+               ecmwf_peak REAL, gfs_peak REAL, icon_peak REAL, peak_hour INTEGER,
+               low_peak_hour INTEGER, hourly_count INTEGER, run_hour INTEGER,
+               age_hours REAL, forecast_content_hash TEXT)""",
+            """CREATE TABLE forecast_hourly (
+               snapshot_id INTEGER, hour INTEGER, ecmwf_temp REAL,
+               gfs_temp REAL, icon_temp REAL, PRIMARY KEY (snapshot_id, hour))""",
+            """CREATE TABLE market_info (
+               condition_id TEXT PRIMARY KEY, market_type TEXT, target_date TEXT,
+               total_bins INTEGER, discovered_at TEXT)""",
+            """CREATE TABLE bin_tokens (
+               condition_id TEXT, bin REAL, token_id_yes TEXT, token_id_no TEXT,
+               PRIMARY KEY (condition_id, bin))""",
+            """CREATE TABLE resolutions (
+               id INTEGER PRIMARY KEY, market_type TEXT, target_date TEXT,
+               winning_bin REAL, actual_temp_c REAL, resolved_at TEXT,
+               best_forecast_snapshot_id INTEGER, best_forecast_error REAL,
+               total_ticks INTEGER, total_observations INTEGER,
+               edge_events_detected INTEGER)""",
+        ]:
+            cursor.execute(ddl)
+
+        base = datetime(2024, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+
+        # 4 ticks
+        for i, offset in enumerate([1, 4, 7, 10]):
+            ts = (base + timedelta(hours=offset)).isoformat().replace("+00:00", "")
+            cursor.execute(
+                "INSERT INTO ticks VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (i, ts, "tok1", 15.0, "YES", 0.3 + i * 0.01, 0.32 + i * 0.01, 100, 100, "{}", "{}"),
+            )
+
+        # 1 observation (needed for ASOF join)
+        obs_ts = base.isoformat().replace("+00:00", "")
+        cursor.execute(
+            "INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (0, obs_ts, obs_ts, 20.0, 60.0, 10.0, 19.0, "api", 30.0, 200.0, 0.0, 1013.0),
+        )
+
+        # 4 snapshots: 3 identical hash, 1 different
+        for i, (offset, hsh) in enumerate([(0, "hashA"), (3, "hashA"), (6, "hashA"), (9, "hashB")]):
+            ts = (base + timedelta(hours=offset)).isoformat().replace("+00:00", "")
+            cursor.execute(
+                "INSERT INTO forecast_snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (i, ts, "2024-01-02", 25.0 + i, 26.0, 24.5, 14, 2, 24, 0, 0.0, hsh),
+            )
+            for h in range(24):
+                cursor.execute(
+                    "INSERT INTO forecast_hourly VALUES (?,?,?,?,?)",
+                    (i, h, 20.0 + h * 0.1 + i, 21.0 + h * 0.1, 19.5 + h * 0.1),
+                )
+
+        cursor.execute(
+            "INSERT INTO market_info VALUES (?,?,?,?,?)",
+            ("cond_1", "HIGH", "2024-01-02", 24, obs_ts),
+        )
+        cursor.execute(
+            "INSERT INTO bin_tokens VALUES (?,?,?,?)",
+            ("cond_1", 15.0, "tok1", "ntok1"),
+        )
+        cursor.execute(
+            "INSERT INTO resolutions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (1, "HIGH", "2024-01-02", 15.0, 25.0, obs_ts, 0, 0.0, 4, 1, 0),
+        )
+
+        conn.commit()
+        conn.close()
+
+        ingestor = DuckDBIngestor("testcity", db_path, duckdb_dir)
+        ingestor.ingest_city()
+
+        engine = CityFeatureEngine(
+            city="testcity",
+            duckdb_path=duckdb_dir / "testcity.duckdb",
+            cache_dir=cache_dir,
+            registry_dir=registry_dir,
+        )
+        n = engine.run()
+        df = engine.get_cached_df()
+
+        assert "fc_issue_time" in df.columns
+        assert "fc_lag_hours" in df.columns
+        assert "fc_content_age_hours" in df.columns
+
+        df = df.sort_values("timestamp").reset_index(drop=True)
+
+        # Row count must NOT drop (guard against dedupe)
+        assert len(df) == 4, f"Expected 4 rows, got {len(df)}"
+
+        # Issue time for snapshots 0,1,2 (same hash) = snapshot 0 fetched_at
+        issue_a = df["fc_issue_time"].iloc[0]
+        assert issue_a == pd.Timestamp("2024-01-01 00:00:00+0000"), f"issue A wrong: {issue_a}"
+        assert df["fc_issue_time"].iloc[1] == issue_a
+        assert df["fc_issue_time"].iloc[2] == issue_a
+
+        # Issue time for snapshot 3 (new hash) = its own fetched_at
+        issue_b = df["fc_issue_time"].iloc[3]
+        assert issue_b == pd.Timestamp("2024-01-01 09:00:00+0000"), f"issue B wrong: {issue_b}"
+
+        # Lags: 1h, 4h, 7h, 1h (monoton for same hash, resets for new hash)
+        lags = df["fc_lag_hours"].tolist()
+        assert lags[0] == 1.0, f"Expected lag 1, got {lags}"
+        assert lags[1] == 4.0, f"Expected lag 4, got {lags}"
+        assert lags[2] == 7.0, f"Expected lag 7, got {lags}"
+        assert lags[3] == 1.0, f"Expected lag 1 (new hash), got {lags}"
+
+
+def test_fc_preexisting_duckdb_migration():
+    """CRITICAL-2 analog: ingest into old DuckDB schema (no forecast_content_hash)."""
+    import duckdb
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+        db_path = Path(tmpdir) / "testcity.db"
+        duckdb_dir = Path(tmpdir) / "duckdb"
+        duckdb_dir.mkdir(parents=True, exist_ok=True)
+        duckdb_path = duckdb_dir / "testcity.duckdb"
+
+        # Build a full schema via _ensure_schema, then drop the new column
+        # to simulate a pre-existing DB.
+        from dashbox_ml.ingestion.duckdb_adapter import DuckDBIngestor
+        ingestor = DuckDBIngestor("testcity", db_path, duckdb_dir)
+        conn = ingestor._get_duckdb_connection()
+        ingestor._ensure_schema(conn)
+        conn.execute("ALTER TABLE forecast_snapshots DROP COLUMN forecast_content_hash")
+        conn.close()
+
+        sqlite_conn = sqlite3.connect(str(db_path))
+        for ddl in [
+            "CREATE TABLE ticks (id INTEGER PRIMARY KEY, timestamp TEXT, token_id TEXT, bin REAL, side TEXT, best_bid REAL, best_ask REAL, bid_depth INTEGER, ask_depth INTEGER, bids_json TEXT, asks_json TEXT)",
+            "CREATE TABLE observations (id INTEGER PRIMARY KEY, timestamp TEXT, obs_valid_time TEXT, temp_c REAL, humidity REAL, wind_kph REAL, apparent_temp_c REAL, source TEXT, cloudcover_pct REAL, shortwave_radiation REAL, precipitation_mm REAL, pressure_msl REAL)",
+            "CREATE TABLE forecast_snapshots (id INTEGER PRIMARY KEY, fetched_at TEXT, target_date TEXT, ecmwf_peak REAL, gfs_peak REAL, icon_peak REAL, peak_hour INTEGER, low_peak_hour INTEGER, hourly_count INTEGER, run_hour INTEGER, age_hours REAL, forecast_content_hash TEXT)",
+            "CREATE TABLE forecast_hourly (snapshot_id INTEGER, hour INTEGER, ecmwf_temp REAL, gfs_temp REAL, icon_temp REAL, PRIMARY KEY (snapshot_id, hour))",
+            "CREATE TABLE market_info (condition_id TEXT PRIMARY KEY, market_type TEXT, target_date TEXT, total_bins INTEGER, discovered_at TEXT)",
+            "CREATE TABLE bin_tokens (condition_id TEXT, bin REAL, token_id_yes TEXT, token_id_no TEXT, PRIMARY KEY (condition_id, bin))",
+            "CREATE TABLE resolutions (id INTEGER PRIMARY KEY, market_type TEXT, target_date TEXT, winning_bin REAL, actual_temp_c REAL, resolved_at TEXT, best_forecast_snapshot_id INTEGER, best_forecast_error REAL, total_ticks INTEGER, total_observations INTEGER, edge_events_detected INTEGER)",
+        ]:
+            sqlite_conn.execute(ddl)
+
+        ts = datetime(2024, 1, 1, 0, 0, 0, tzinfo=timezone.utc).isoformat().replace("+00:00", "")
+        sqlite_conn.execute("INSERT INTO ticks VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (1, ts, "tok1", 15.0, "YES", 0.3, 0.32, 100, 100, "{}", "{}"))
+        sqlite_conn.execute("INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (1, ts, ts, 20.0, 60.0, 10.0, 19.0, "api", 30.0, 200.0, 0.0, 1013.0))
+        sqlite_conn.execute("INSERT INTO forecast_snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (1, ts, "2024-01-02", 25.0, 26.0, 24.5, 14, 2, 24, 0, 0.0, "h1"))
+        sqlite_conn.execute("INSERT INTO market_info VALUES (?,?,?,?,?)",
+            ("cond_1", "HIGH", "2024-01-02", 24, ts))
+        sqlite_conn.execute("INSERT INTO bin_tokens VALUES (?,?,?,?)",
+            ("cond_1", 15.0, "tok1", "ntok1"))
+        sqlite_conn.execute("INSERT INTO resolutions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (1, "HIGH", "2024-01-02", 15.0, 25.0, ts, 1, 0.2, 1, 1, 0))
+        sqlite_conn.commit()
+        sqlite_conn.close()
+
+        ingestor = DuckDBIngestor("testcity", db_path, duckdb_dir)
+        ingestor.ingest_city()
+
+        conn = duckdb.connect(str(duckdb_path))
+        cols = conn.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'forecast_snapshots'"
+        ).fetchall()
+        conn.close()
+        col_names = [c[0] for c in cols]
+        assert "forecast_content_hash" in col_names, (
+            f"forecast_content_hash not migrated. Columns: {col_names}"
+        )
+
+        engine = CityFeatureEngine(
+            city="testcity",
+            duckdb_path=duckdb_path,
+            cache_dir=Path(tmpdir) / "features",
+            registry_dir=Path(tmpdir) / "registry",
+        )
+        n = engine.run()
+        assert n > 0, "Expected rows after migration"
+
+
+def test_fc_lag_rowwise_coalesce():
+    """MEDIUM-2 analog: rows with NULL forecast_content_hash fall back to fc_fetched_at."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+        db_path = Path(tmpdir) / "testcity.db"
+        duckdb_dir = Path(tmpdir) / "duckdb"
+        cache_dir = Path(tmpdir) / "features"
+        registry_dir = Path(tmpdir) / "registry"
+
+        conn = sqlite3.connect(str(db_path))
+        cursor = conn.cursor()
+        for ddl in [
+            """CREATE TABLE ticks (id INTEGER PRIMARY KEY, timestamp TEXT, token_id TEXT,
+               bin REAL, side TEXT, best_bid REAL, best_ask REAL, bid_depth INTEGER,
+               ask_depth INTEGER, bids_json TEXT, asks_json TEXT)""",
+            """CREATE TABLE observations (id INTEGER PRIMARY KEY, timestamp TEXT,
+               obs_valid_time TEXT, temp_c REAL, humidity REAL, wind_kph REAL,
+               apparent_temp_c REAL, source TEXT, cloudcover_pct REAL,
+               shortwave_radiation REAL, precipitation_mm REAL, pressure_msl REAL)""",
+            """CREATE TABLE forecast_snapshots (
+               id INTEGER PRIMARY KEY, fetched_at TEXT, target_date TEXT,
+               ecmwf_peak REAL, gfs_peak REAL, icon_peak REAL, peak_hour INTEGER,
+               low_peak_hour INTEGER, hourly_count INTEGER, run_hour INTEGER,
+               age_hours REAL, forecast_content_hash TEXT)""",
+            """CREATE TABLE forecast_hourly (
+               snapshot_id INTEGER, hour INTEGER, ecmwf_temp REAL,
+               gfs_temp REAL, icon_temp REAL, PRIMARY KEY (snapshot_id, hour))""",
+            """CREATE TABLE market_info (
+               condition_id TEXT PRIMARY KEY, market_type TEXT, target_date TEXT,
+               total_bins INTEGER, discovered_at TEXT)""",
+            """CREATE TABLE bin_tokens (
+               condition_id TEXT, bin REAL, token_id_yes TEXT, token_id_no TEXT,
+               PRIMARY KEY (condition_id, bin))""",
+            """CREATE TABLE resolutions (
+               id INTEGER PRIMARY KEY, market_type TEXT, target_date TEXT,
+               winning_bin REAL, actual_temp_c REAL, resolved_at TEXT,
+               best_forecast_snapshot_id INTEGER, best_forecast_error REAL,
+               total_ticks INTEGER, total_observations INTEGER,
+               edge_events_detected INTEGER)""",
+        ]:
+            cursor.execute(ddl)
+
+        base = datetime(2024, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+        ts1 = base.isoformat().replace("+00:00", "")
+        ts2 = (base + timedelta(hours=2)).isoformat().replace("+00:00", "")
+
+        cursor.execute("INSERT INTO ticks VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (0, ts1, "tok1", 15.0, "YES", 0.3, 0.32, 100, 100, "{}", "{}"))
+        cursor.execute("INSERT INTO ticks VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (1, ts2, "tok1", 15.0, "YES", 0.31, 0.33, 100, 100, "{}", "{}"))
+
+        # Snapshot with hash
+        cursor.execute("INSERT INTO forecast_snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (0, ts1, "2024-01-02", 25.0, 26.0, 24.5, 14, 2, 24, 0, 0.0, "h1"))
+        # Snapshot WITHOUT hash (historical/NULL)
+        cursor.execute("INSERT INTO forecast_snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (1, ts1, "2024-01-02", 25.0, 26.0, 24.5, 14, 2, 24, 0, 0.0, None))
+
+        cursor.execute("INSERT INTO market_info VALUES (?,?,?,?,?)",
+            ("cond_1", "HIGH", "2024-01-02", 24, ts1))
+        cursor.execute("INSERT INTO bin_tokens VALUES (?,?,?,?)",
+            ("cond_1", 15.0, "tok1", "ntok1"))
+        cursor.execute("INSERT INTO resolutions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (1, "HIGH", "2024-01-02", 15.0, 25.0, ts1, 0, 0.0, 2, 2, 0))
+
+        conn.commit()
+        conn.close()
+
+        ingestor = DuckDBIngestor("testcity", db_path, duckdb_dir)
+        ingestor.ingest_city()
+
+        engine = CityFeatureEngine(
+            city="testcity",
+            duckdb_path=duckdb_dir / "testcity.duckdb",
+            cache_dir=cache_dir,
+            registry_dir=registry_dir,
+        )
+        n = engine.run()
+        df = engine.get_cached_df()
+
+        assert df["fc_lag_hours"].notna().all(), (
+            f"fc_lag_hours contains NaN: {df['fc_lag_hours'].tolist()}"
+        )
+        # Tick at 00:00: lag 0 (hash path)
+        # Tick at 02:00: lag 2 (NULL hash → fallback to fetched_at)
+        lags = sorted(df["fc_lag_hours"].tolist())
+        assert lags[0] == 0.0, f"Expected lag 0, got {lags}"
+        assert lags[1] == 2.0, f"Expected lag 2, got {lags}"

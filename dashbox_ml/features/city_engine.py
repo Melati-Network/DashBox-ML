@@ -178,6 +178,13 @@ class CityFeatureEngine:
             LEFT JOIN market_info m ON t.condition_id = m.condition_id
             WHERE m.target_date IS NOT NULL
         ),
+        fc_issue AS (
+            SELECT
+                id,
+                MIN(fetched_at) OVER (PARTITION BY city, forecast_content_hash) AS fc_issue_time
+            FROM forecast_snapshots
+            WHERE city = ? AND forecast_content_hash IS NOT NULL
+        ),
         aligned AS (
             SELECT
                 t.timestamp,
@@ -202,6 +209,8 @@ class CityFeatureEngine:
                 o.timestamp AS obs_time,
                 o.obs_valid_time AS obs_valid_time,
                 f.fetched_at AS fc_fetched_at,
+                f.forecast_content_hash AS fc_content_hash,
+                fi.fc_issue_time,
                 f.ecmwf_peak AS fc_ecmwf_peak,
                 f.gfs_peak AS fc_gfs_peak,
                 f.icon_peak AS fc_icon_peak,
@@ -217,6 +226,7 @@ class CityFeatureEngine:
             FROM ticks_with_market t
             ASOF LEFT JOIN observations o ON t.timestamp >= o.timestamp
             ASOF LEFT JOIN forecast_snapshots f ON t.timestamp >= f.fetched_at
+            LEFT JOIN fc_issue fi ON f.id = fi.id
             LEFT JOIN forecast_hourly fh
               ON f.id = fh.snapshot_id
                  AND EXTRACT(HOUR FROM t.timestamp) = fh.hour
@@ -226,7 +236,7 @@ class CityFeatureEngine:
         """
 
         with duckdb.connect(str(self.duckdb_path)) as conn:
-            df = conn.execute(query, [self.city, since_str]).fetchdf()
+            df = conn.execute(query, [self.city, since_str, self.city]).fetchdf()
 
         if df.empty:
             return df
@@ -239,6 +249,8 @@ class CityFeatureEngine:
             df["obs_valid_time"] = pd.to_datetime(df["obs_valid_time"], utc=True)
         if "fc_fetched_at" in df.columns:
             df["fc_fetched_at"] = pd.to_datetime(df["fc_fetched_at"], utc=True)
+        if "fc_issue_time" in df.columns:
+            df["fc_issue_time"] = pd.to_datetime(df["fc_issue_time"], utc=True)
         if "target_date" in df.columns:
             df["target_date"] = pd.to_datetime(df["target_date"], utc=True)
 
@@ -260,17 +272,26 @@ class CityFeatureEngine:
         else:
             df["obs_lag_minutes"] = pd.Series(dtype=float, index=df.index)
 
-        # Forecast lag
-        if "fc_fetched_at" in df.columns:
+        # Forecast lag — row-wise COALESCE: fc_issue_time when available,
+        # fall back to fc_fetched_at (write timestamp) for backward compat.
+        if "fc_issue_time" in df.columns and "fc_fetched_at" in df.columns:
+            fc_valid = df["fc_issue_time"].fillna(df["fc_fetched_at"])
+            df["fc_lag_hours"] = (
+                df["timestamp"] - fc_valid
+            ).dt.total_seconds() / 3600.0
+            df["fc_content_age_hours"] = df["fc_lag_hours"]  # soft feature replacing bogus fc_age_hours
+        elif "fc_fetched_at" in df.columns:
             df["fc_lag_hours"] = (
                 df["timestamp"] - df["fc_fetched_at"]
             ).dt.total_seconds() / 3600.0
+            df["fc_content_age_hours"] = df["fc_lag_hours"]
         else:
             df["fc_lag_hours"] = pd.Series(dtype=float)
+            df["fc_content_age_hours"] = pd.Series(dtype=float)
 
         # Drop intermediate columns not needed by FeatureFactory.
-        # NOTE: obs_time, obs_valid_time and fc_fetched_at are kept in cache so that
-        # incremental runs can recompute obs_lag_minutes / fc_lag_hours.
+        # NOTE: obs_time, obs_valid_time, fc_fetched_at, and fc_issue_time are kept
+        # in cache so that incremental runs can recompute lags.
         drop_cols = ["fc_snapshot_id"]
         df = df.drop(columns=[c for c in drop_cols if c in df.columns], errors="ignore")
 

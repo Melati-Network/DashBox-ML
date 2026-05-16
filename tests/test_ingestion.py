@@ -60,7 +60,8 @@ def _make_city_db(db_path: Path, n_ticks: int = 100) -> None:
             low_peak_hour INTEGER,
             hourly_count INTEGER,
             run_hour INTEGER,
-            age_hours REAL
+            age_hours REAL,
+            forecast_content_hash TEXT
         )
     """)
     cursor.execute("""
@@ -138,8 +139,8 @@ def _make_city_db(db_path: Path, n_ticks: int = 100) -> None:
 
     # Insert forecast_snapshots
     cursor.execute(
-        "INSERT INTO forecast_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (1, ts, "2024-01-02", 25.0, 26.0, 24.5, 14, 2, 24, 0, 1.5),
+        "INSERT INTO forecast_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (1, ts, "2024-01-02", 25.0, 26.0, 24.5, 14, 2, 24, 0, 1.5, "abc123"),
     )
 
     # Insert forecast_hourly
