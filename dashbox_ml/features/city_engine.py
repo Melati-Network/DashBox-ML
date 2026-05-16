@@ -1,0 +1,282 @@
+"""CityFeatureEngine: per-city feature computation with DuckDB joins + incremental cache.
+
+Phase 2 of DuckDB + Per-City refactor.
+
+Architecture:
+  1. Query DuckDB per-city DB using SQL ASOF JOINs (replicates aligner joins)
+  2. Load result into pandas
+  3. Apply observation lag filter (matches aligner)
+  4. Compute features using FeatureFactory (exact parity with existing pipeline)
+  5. Merge with incremental Parquet cache
+"""
+
+import json
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+import duckdb
+import pandas as pd
+
+from dashbox_ml.features.factory import FeatureFactory
+
+logger = logging.getLogger(__name__)
+
+# Maximum rolling window used by FeatureFactory (used for overlap)
+MAX_ROLLING_WINDOW = pd.Timedelta(hours=6)
+
+
+class CityFeatureEngine:
+    """Compute features for a single city, incrementally cached."""
+
+    def __init__(
+        self,
+        city: str,
+        duckdb_path: Path,
+        cache_dir: Path,
+        registry_dir: Path,
+        observation_window_minutes: int = 6,
+    ):
+        self.city = city
+        self.duckdb_path = Path(duckdb_path)
+        self.cache_dir = Path(cache_dir)
+        self.registry_dir = Path(registry_dir)
+        self.observation_window_minutes = observation_window_minutes
+        self.overlap = MAX_ROLLING_WINDOW
+
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.registry_dir.mkdir(parents=True, exist_ok=True)
+
+        self.factory = FeatureFactory()
+
+    @property
+    def cache_path(self) -> Path:
+        return self.cache_dir / f"{self.city}_features.parquet"
+
+    @property
+    def registry_path(self) -> Path:
+        return self.registry_dir / "last_featured.json"
+
+    def run(self, force_full: bool = False) -> int:
+        """Run feature computation. Returns number of new rows written.
+
+        Incremental by default: detects last cached timestamp, queries DuckDB
+        for overlap+new rows, recomputes features, and merges with cache.
+        """
+        last_ts = self._get_last_cached_timestamp()
+
+        since = None
+        if not force_full and last_ts is not None:
+            since = last_ts - self.overlap
+
+        logger.info(
+            f"[{self.city}] FeatureEngine: last_cached={last_ts}, since={since}"
+        )
+
+        df = self._query_aligned(since)
+        if df.empty:
+            logger.info(f"[{self.city}] No new rows to feature.")
+            return 0
+
+        logger.info(f"[{self.city}] Queried {len(df):,} aligned rows from DuckDB")
+
+        df = self._prepare_for_factory(df)
+        df = self.factory.transform(df)
+
+        n_written = self._merge_with_cache(df, since, last_ts)
+        self._update_registry()
+
+        logger.info(f"[{self.city}] Wrote {n_written:,} truly new rows to cache")
+        return n_written
+
+    def _get_last_cached_timestamp(self) -> Optional[pd.Timestamp]:
+        """Return the latest timestamp in the city's feature cache, or None."""
+        if not self.cache_path.exists():
+            return None
+        try:
+            # Fast path: read only the timestamp column, last row
+            ts_series = pd.read_parquet(self.cache_path, columns=["timestamp"])[
+                "timestamp"
+            ]
+            return pd.to_datetime(ts_series.max(), utc=True)
+        except Exception as e:
+            logger.warning(f"[{self.city}] Could not read cache timestamp: {e}")
+            return None
+
+    def _query_aligned(self, since: Optional[pd.Timestamp]) -> pd.DataFrame:
+        """Query DuckDB for aligned snapshots (replicates aligner joins)."""
+        since_str = since.isoformat() if since is not None else "1970-01-01T00:00:00+00:00"
+
+        query = """
+        WITH
+        ticks_filtered AS (
+            SELECT
+                city,
+                timestamp,
+                token_id,
+                bin,
+                side,
+                best_bid,
+                best_ask,
+                bid_depth,
+                ask_depth
+            FROM ticks
+            WHERE city = ?
+              AND side = 'YES'
+              AND best_bid > 0.001
+              AND best_ask > 0.001
+              AND best_ask >= best_bid
+              AND timestamp >= ?
+        ),
+        ticks_with_bin AS (
+            SELECT t.*, b.condition_id
+            FROM ticks_filtered t
+            LEFT JOIN bin_tokens b
+              ON t.token_id = b.token_id_yes AND t.bin = b.bin
+            WHERE b.condition_id IS NOT NULL
+        ),
+        ticks_with_market AS (
+            SELECT t.*, m.market_type, m.target_date, m.total_bins
+            FROM ticks_with_bin t
+            LEFT JOIN market_info m ON t.condition_id = m.condition_id
+            WHERE m.target_date IS NOT NULL
+        ),
+        aligned AS (
+            SELECT
+                t.timestamp,
+                t.city,
+                t.bin,
+                t.market_type,
+                t.target_date,
+                t.total_bins,
+                t.best_bid,
+                t.best_ask,
+                t.bid_depth,
+                t.ask_depth,
+                o.temp_c AS obs_temp,
+                o.humidity AS obs_humidity,
+                o.wind_kph AS obs_wind_kph,
+                o.apparent_temp_c AS obs_apparent_temp_c,
+                o.source AS obs_source,
+                o.cloudcover_pct AS obs_cloudcover,
+                o.shortwave_radiation AS obs_radiation,
+                o.precipitation_mm AS obs_precipitation,
+                o.pressure_msl AS obs_pressure,
+                o.timestamp AS obs_time,
+                f.fetched_at AS fc_fetched_at,
+                f.ecmwf_peak AS fc_ecmwf_peak,
+                f.gfs_peak AS fc_gfs_peak,
+                f.icon_peak AS fc_icon_peak,
+                f.peak_hour AS fc_peak_hour,
+                f.low_peak_hour AS fc_low_peak_hour,
+                f.hourly_count AS fc_hourly_count,
+                f.run_hour AS fc_run_hour,
+                f.age_hours AS fc_age_hours,
+                f.id AS fc_snapshot_id,
+                fh.ecmwf_temp AS fc_hourly_ecmwf,
+                fh.gfs_temp AS fc_hourly_gfs,
+                fh.icon_temp AS fc_hourly_icon
+            FROM ticks_with_market t
+            ASOF LEFT JOIN observations o ON t.timestamp >= o.timestamp
+            ASOF LEFT JOIN forecast_snapshots f ON t.timestamp >= f.fetched_at
+            LEFT JOIN forecast_hourly fh
+              ON f.id = fh.snapshot_id
+                 AND EXTRACT(HOUR FROM t.timestamp) = fh.hour
+                 AND fh.city = t.city
+        )
+        SELECT * FROM aligned
+        """
+
+        with duckdb.connect(str(self.duckdb_path)) as conn:
+            df = conn.execute(query, [self.city, since_str]).fetchdf()
+
+        if df.empty:
+            return df
+
+        # Parse timestamps
+        df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+        if "obs_time" in df.columns:
+            df["obs_time"] = pd.to_datetime(df["obs_time"], utc=True)
+        if "fc_fetched_at" in df.columns:
+            df["fc_fetched_at"] = pd.to_datetime(df["fc_fetched_at"], utc=True)
+        if "target_date" in df.columns:
+            df["target_date"] = pd.to_datetime(df["target_date"], utc=True)
+
+        return df
+
+    def _prepare_for_factory(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Apply aligner post-processing (lag filter, derived columns)."""
+        # Observation lag filter (matches aligner)
+        if "obs_time" in df.columns:
+            df["obs_lag_minutes"] = (
+                df["timestamp"] - df["obs_time"]
+            ).dt.total_seconds() / 60.0
+            df = df[
+                (df["obs_lag_minutes"].isna())
+                | (df["obs_lag_minutes"] <= self.observation_window_minutes)
+            ].copy()
+        else:
+            df["obs_lag_minutes"] = pd.Series(dtype=float)
+
+        # Forecast lag
+        if "fc_fetched_at" in df.columns:
+            df["fc_lag_hours"] = (
+                df["timestamp"] - df["fc_fetched_at"]
+            ).dt.total_seconds() / 3600.0
+        else:
+            df["fc_lag_hours"] = pd.Series(dtype=float)
+
+        # Drop intermediate columns not needed by FeatureFactory
+        drop_cols = ["obs_time", "fc_fetched_at", "fc_snapshot_id"]
+        df = df.drop(columns=[c for c in drop_cols if c in df.columns], errors="ignore")
+
+        return df.reset_index(drop=True)
+
+    def _merge_with_cache(
+        self,
+        df: pd.DataFrame,
+        since: Optional[pd.Timestamp],
+        last_ts: Optional[pd.Timestamp],
+    ) -> int:
+        """Merge new features with existing cache, handling overlap.
+
+        Drops cached rows in the overlap region and appends newly computed rows.
+        Returns the number of TRULY NEW rows (timestamp > last_ts), not overlap.
+        """
+        if not self.cache_path.exists() or since is None:
+            df.to_parquet(self.cache_path, index=False)
+            return len(df)
+
+        old_df = pd.read_parquet(self.cache_path)
+        # Drop overlap rows from cache (will be replaced by newly computed rows)
+        old_df = old_df[old_df["timestamp"] < since].copy()
+
+        combined = pd.concat([old_df, df], ignore_index=True)
+        combined = combined.sort_values(["timestamp", "bin"]).reset_index(drop=True)
+        combined.to_parquet(self.cache_path, index=False)
+
+        # Count truly new rows (timestamp strictly greater than last cached)
+        if last_ts is not None:
+            n_new = int((df["timestamp"] > last_ts).sum())
+        else:
+            n_new = len(df)
+        return n_new
+
+    def _update_registry(self) -> None:
+        """Update last_featured.json registry."""
+        registry = {}
+        if self.registry_path.exists():
+            try:
+                registry = json.loads(self.registry_path.read_text())
+            except Exception:
+                registry = {}
+
+        registry[self.city] = datetime.now(timezone.utc).isoformat()
+        self.registry_path.write_text(json.dumps(registry, indent=2))
+
+    def get_cached_df(self) -> pd.DataFrame:
+        """Return the full cached feature dataframe for this city."""
+        if not self.cache_path.exists():
+            return pd.DataFrame()
+        return pd.read_parquet(self.cache_path)
