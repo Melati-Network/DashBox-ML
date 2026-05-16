@@ -23,6 +23,44 @@ python scripts/run_inference.py
 python scripts/run_backtest.py
 ```
 
+## Operations — VPS Data Sync & Ingestion
+
+The collector runs on the VPS and appends to per-city SQLite DBs. The ML side
+consumes a **per-city DuckDB store** (`pipeline/db/*.duckdb`) which is the
+**accumulator**: ingestion is incremental + idempotent (dedup by PK,
+`MAX(timestamp)` delta). The raw `.db` file is only a transfer carrier.
+
+> ⚠️ `scripts/sync_vps_db.py` **replaces** the local `data/raw/<city>.db`
+> file (it does NOT row-merge SQLite). If the VPS DBs don't contain your
+> older local-only dates, you must ingest the current local DBs into DuckDB
+> **before** syncing, then ingest again after. DuckDB keeps the old dates
+> even after the `.db` is overwritten.
+
+**Safe sync workflow (combine e.g. local 13–15 + VPS 15–17 with zero loss):**
+
+```bash
+# 1. Ingest the CURRENT local .db (e.g. 13,14,15) into DuckDB FIRST
+python scripts/run_ingestion.py
+
+# 2. Sync from the VPS (local data/raw/*.db is overwritten with 15,16,17;
+#    a timestamped backup data/raw_backup_<ts> is made automatically)
+python scripts/sync_vps_db.py            # --dry-run to preview; --checkpoint recommended
+
+# 3. Ingest again — incremental: detects MAX(ts)=15, reads 16,17 from the
+#    new .db → DuckDB now holds the full union 13..17 (overlap 15 deduped)
+python scripts/run_ingestion.py
+
+# then continue the per-city pipeline:
+python scripts/run_city_features.py
+python scripts/run_city_labels.py
+python scripts/train_cities.py
+```
+
+Sync config (no secrets in git): `cp scripts/sync_vps_db.env.example scripts/.env`
+then fill `VPS_SSH`, `VPS_DB_DIR`, etc. `scripts/.env` is gitignored; the
+script supports SSH key or username/password (env or hidden prompt — never
+hardcoded). See the script header for all flags (`--consistent`, `--mirror`, …).
+
 ## Modules
 
 | Module | Path | Purpose |
@@ -67,6 +105,16 @@ python scripts/run_backtest.py
 - **Rolling windows are count-based**, not time-based. `window="1h"` means ~10 observations, not 60 minutes. This means the effective time window varies by city liquidity. Will be fixed in Phase 2 with `pd.Grouper(freq="1H")`.
 - **Time split is by row count**, not by calendar date. Acceptable for <7 days of data. Will switch to walk-forward CV when data reaches 15+ days.
 - **Median imputation** is computed per-split (train median for train, test median for test). In Phase 2, will use a proper `fit`/`transform` imputation pipeline.
+
+## Project Docs
+
+Version-controlled (canonical reference): `docs/Edge_Extraction_Engine_Technical_Documentation_v1.2.md`,
+`docs/ARCHITECTURE_v*.md`, `docs/ROLE_*.md`, `docs/WEEKLY_REPORT_TEMPLATE.md`,
+`README.md`, `WORKLOG.md`.
+
+Operational/ephemeral docs (audit reports, fix plans, work reports, strategy
+notes) are kept **locally only** under `docs/archive/` (gitignored) — they are
+history/working notes, not part of the shipped repo.
 
 ## Next Steps (Phase 2)
 

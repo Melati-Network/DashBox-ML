@@ -289,6 +289,50 @@ a7c21f9 fix(features): overlap truncation + test gap
 
 ---
 
+## 2026-05-17: VPS DB sync tooling + docs housekeeping
+
+**By:** AI Auditor/Dev (Claude Opus 4.7). No git commit/push performed
+(index changes staged only; user commits when ready).
+
+### Added
+- `scripts/sync_vps_db.py` — pull collector SQLite DBs from VPS into
+  `data/raw/` (pure-Python/paramiko, Windows-friendly; incremental by size;
+  SSH key OR username/password via `scripts/.env` or hidden prompt — no
+  hardcoded secrets; VPS read-only; auto local backup; no `--delete` unless
+  `--mirror`; `--checkpoint`/`--consistent` modes).
+- `scripts/sync_vps_db.env.example` — config template (committable, no secrets).
+- `scripts/sync_vps_db.sh` — bash variant (key-based only; Python preferred).
+- `scripts/.env` is gitignored (existing rule) — real secrets never tracked.
+
+### Key behaviour documented (README → "Operations — VPS Data Sync")
+- Sync **replaces** the local `.db` file (NOT a SQLite row-merge). SQLite
+  file-merge is unsafe (autoincrement id collisions, `forecast_hourly`
+  FK to per-DB `snapshot_id`). The **DuckDB store is the accumulator**
+  (incremental + idempotent). Safe combine workflow:
+  `run_ingestion` (old local) → `sync_vps_db` → `run_ingestion` (delta)
+  → DuckDB holds the full union, overlap deduped.
+
+### Docs housekeeping (per user request — too many ephemeral docs)
+- Moved operational/ephemeral docs → `docs/archive/` and added
+  `docs/archive/` to `.gitignore` (kept locally as history, not uploaded):
+  AUDIT_FIX_G1G3_REVIEW, AUDIT_REPORT_{DUCKDB_PERCITY,FULL_PHASE1_1.5,
+  PHASE1_WEEK1}, LAPORAN_PEKERJAAN_F1F4, STRATEGI_REVIEW_EEE_DISKUSI,
+  PLAN_FIX_FORECAST_ISSUE_TIME, PLAN_FIX_PHASE1_1.5, PLAN_PHASE1_WEEK1,
+  PLAN_REFACTOR_DUCKDB_PERCITY. Untracked via `git rm --cached` (no commit).
+- Kept tracked (canonical reference): Edge_Extraction_Engine_*,
+  ARCHITECTURE_v1.0/1.2, ROLE_AUDITOR/DEVELOPER, WEEKLY_REPORT_TEMPLATE/
+  W01_EXAMPLE, README, WORKLOG, AGENTS.
+- README updated: new "Operations — VPS Data Sync" + "Project Docs" sections.
+
+### Open data-quality note (carried)
+Pre-fix collected data (before obs_valid_time/forecast_content_hash + 429
+fix landed on VPS) is usable but lower-fidelity (lag features fall back to
+write-time via COALESCE; 429 gaps are permanently missing). Labels/targets
+unaffected. For serious OOS validation start the eval window after the
+fixes landed, or flag the data regime.
+
+---
+
 ## Next: Model Validation on 30-Day Data
 
 - P1.4: Full pipeline run on 30 days (all 51 cities)
