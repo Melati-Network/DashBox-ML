@@ -192,3 +192,42 @@ def test_inference_dispatcher_batch():
         if not decisions.empty:
             cities = set(decisions["city"].unique())
             assert cities == {"city_a", "city_b"}, f"Unexpected cities: {cities}"
+
+
+def test_dispatcher_cache_eviction():
+    """max_cached_cities=1 should evict oldest when loading second city."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = Path(tmpdir)
+        paths_a = _build_full_pipeline(tmpdir, "city_a", n_ticks=200)
+        paths_b = _build_full_pipeline(tmpdir, "city_b", n_ticks=200)
+
+        df_a = pd.read_parquet(paths_a["feature_dir"] / "city_a_features.parquet").head(5)
+        df_b = pd.read_parquet(paths_b["feature_dir"] / "city_b_features.parquet").head(5)
+
+        dispatcher = InferenceDispatcher(
+            model_dir=tmpdir / "models",
+            max_cached_cities=1,
+        )
+        # Load city_a
+        _ = dispatcher.predict(df_a)
+        assert "city_a" in dispatcher.get_loaded_cities()
+
+        # Load city_b → should evict city_a
+        _ = dispatcher.predict(df_b)
+        assert "city_b" in dispatcher.get_loaded_cities()
+        assert "city_a" not in dispatcher.get_loaded_cities()
+
+
+def test_dispatcher_clear_cache():
+    """clear_cache() should unload all cities."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = Path(tmpdir)
+        paths = _build_full_pipeline(tmpdir, "testcity", n_ticks=200)
+
+        df = pd.read_parquet(paths["feature_dir"] / "testcity_features.parquet").head(5)
+        dispatcher = InferenceDispatcher(model_dir=tmpdir / "models")
+        _ = dispatcher.predict(df)
+        assert len(dispatcher.get_loaded_cities()) > 0
+
+        dispatcher.clear_cache()
+        assert len(dispatcher.get_loaded_cities()) == 0

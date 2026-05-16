@@ -19,21 +19,40 @@ class InferenceDispatcher:
 
     Maintains an in-memory cache of CityInferenceEngine instances.
     Missing city models → warning + neutral decision (NO_TRADE).
+
+    Memory note:
+        Each city loads its M1-M8 models into RAM. For ~60 cities this can
+        exceed available memory. Use max_cached_cities to limit cache size,
+        or call unload() / clear_cache() after batch processing.
     """
 
     def __init__(
         self,
         model_dir: Path,
         config: Optional[Dict] = None,
+        max_cached_cities: Optional[int] = None,
     ):
         self.model_dir = Path(model_dir)
         self.config = config or {}
+        self.max_cached_cities = max_cached_cities
         self._engines: Dict[str, CityInferenceEngine] = {}
 
     def _get_engine(self, city: str) -> Optional[CityInferenceEngine]:
-        """Get or create a CityInferenceEngine for a city."""
+        """Get or create a CityInferenceEngine for a city.
+
+        If max_cached_cities is set and exceeded, evicts the oldest engine
+        (simple FIFO) before loading the new one.
+        """
         if city in self._engines:
             return self._engines[city]
+
+        # Evict oldest engine if cache is full
+        if self.max_cached_cities and len(self._engines) >= self.max_cached_cities:
+            oldest = next(iter(self._engines))
+            logger.info(
+                f"Cache full ({self.max_cached_cities}), evicting {oldest} to load {city}"
+            )
+            self.unload(oldest)
 
         engine = CityInferenceEngine(city, self.model_dir, self.config)
         if not engine.is_ready():
@@ -42,6 +61,18 @@ class InferenceDispatcher:
 
         self._engines[city] = engine
         return engine
+
+    def unload(self, city: str) -> None:
+        """Unload a city's models from memory."""
+        if city in self._engines:
+            del self._engines[city]
+            logger.info(f"[{city}] Unloaded from inference cache")
+
+    def clear_cache(self) -> None:
+        """Unload all cities from memory."""
+        count = len(self._engines)
+        self._engines.clear()
+        logger.info(f"Cleared {count} cities from inference cache")
 
     def predict(self, df: pd.DataFrame) -> pd.DataFrame:
         """Run predictions for all rows, grouped by city.
