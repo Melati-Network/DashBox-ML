@@ -152,14 +152,21 @@ class CityLabelGenerator:
         if not self.feature_cache_path.exists():
             return pd.DataFrame()
 
-        df = pd.read_parquet(self.feature_cache_path)
+        # Use Parquet predicate pushdown for efficient incremental reads
+        # (only load rows >= since from disk, skipping unnecessary I/O).
+        if since is not None:
+            df = pd.read_parquet(
+                self.feature_cache_path,
+                filters=[[("timestamp", ">=", since)]],
+            )
+        else:
+            df = pd.read_parquet(self.feature_cache_path)
+
         df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
 
-        if since is not None:
-            df = df[df["timestamp"] >= since].copy()
-
-        # Strip any existing label columns (in case features were computed on
-        # previously labeled data)
+        # Defensive: strip any existing label columns in case the feature cache
+        # was accidentally saved from previously labeled data (should not happen
+        # in normal flow, but harmless if it does).
         label_cols = [c for c in df.columns if c.startswith("label_")]
         if label_cols:
             df = df.drop(columns=label_cols)
