@@ -71,10 +71,12 @@ def test_backtest_5_trades_2_win_3_loss():
     gross_loss = abs(sum(n for n in expected_net if n < 0))
     assert summary["profit_factor"] == pytest.approx(gross_profit / gross_loss, abs=0.01)
 
-    # Sharpe approx should be finite (pandas std uses ddof=1)
-    assert summary["sharpe_approx"] == pytest.approx(
-        np.mean(expected_net) / pd.Series(expected_net).std() * np.sqrt(252), abs=0.01
-    )
+    # Sharpe uses actual trades-per-day annualization
+    # 5 trades over ~4h → trades_per_day ≈ 5 (n_days=1 fallback)
+    # sharpe = mean/std * sqrt(trades_per_day * 252) = mean/std * sqrt(5*252)
+    trades_per_day = 5.0  # 5 trades in <1 day
+    expected_sharpe = np.mean(expected_net) / pd.Series(expected_net).std() * np.sqrt(trades_per_day * 252)
+    assert summary["sharpe_approx"] == pytest.approx(expected_sharpe, abs=0.01)
 
 
 def test_backtest_spread_filter_rejects_wide_spread():
@@ -110,13 +112,14 @@ def test_backtest_force_exit_on_impossible():
     trades = engine.run(df)
     assert len(trades) == 2
 
-    # First trade: force exit → realized_return becomes 0
-    # net_return = 0 - gas - slippage (spread already in label, not double-counted)
+    # First trade: force exit → realized_return = 0.0 (position flat)
+    # net_return = 0.0 - gas - slippage = -(gas + slippage)
     expected_cost = 0.01 + 0.0025
     assert trades["net_return"].iloc[0] == pytest.approx(-expected_cost, abs=1e-6)
 
     # Second trade: normal exit → original return minus gas + slippage
     assert trades["net_return"].iloc[1] == pytest.approx(0.20 - expected_cost, abs=1e-6)
+
 
 
 def test_backtest_no_buysignal_returns_empty():

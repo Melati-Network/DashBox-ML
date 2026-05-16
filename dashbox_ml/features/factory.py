@@ -79,12 +79,10 @@ class FeatureFactory:
         )
         df["bid_ask_ratio"] = np.where(ask_depth > 0, bid_depth / ask_depth, 1.0)
 
-        # Rolling features per (city, bin)
-        df = self._rolling_group_feature(df, "mid_price", "price_velocity_1h", window="1h", agg="slope")
-        df = self._rolling_group_feature(df, "mid_price", "price_volatility_1h", window="1h", agg="std")
-        df = self._rolling_group_feature(df, "mid_price", "price_mean_1h", window="1h", agg="mean")
+        # All rolling features computed in a single groupby pass for efficiency
+        df = self._compute_all_rolling(df)
 
-        # Acceleration = change in velocity
+        # Acceleration = change in velocity (depends on price_velocity_1h already computed)
         df = self._rolling_group_feature(df, "price_velocity_1h", "price_acceleration", window="1h", agg="diff")
 
         # Market-implied vol = spread_pct * sqrt(hours_to_resolve)
@@ -104,10 +102,6 @@ class FeatureFactory:
     def _weather_features(self, df: pd.DataFrame) -> pd.DataFrame:
         # Raw obs features (already present with obs_ prefix)
         # Derived deltas and velocities
-        df = self._rolling_group_feature(df, "obs_temp", "obs_velocity_1h", window="1h", agg="slope")
-        df = self._rolling_group_feature(df, "obs_temp", "obs_velocity_3h", window="3h", agg="slope")
-        df = self._rolling_group_feature(df, "obs_temp", "obs_acceleration", window="1h", agg="diff_velocity")
-
         # Dew point delta
         if "obs_apparent_temp_c" in df.columns:
             df["dew_point_delta"] = df["obs_temp"] - df["obs_apparent_temp_c"]
@@ -121,8 +115,6 @@ class FeatureFactory:
         df["heat_budget_proxy"] = radiation * (1 - cloud / 100.0) - wind * 0.5
 
         # Pressure trend
-        df = self._rolling_group_feature(df, "obs_pressure", "pressure_trend_6h", window="6h", agg="diff")
-
         # Observation recency (inverse of lag)
         df["obs_recency"] = 1.0 / (df.get("obs_lag_minutes", 1).clip(lower=1))
 
@@ -152,9 +144,6 @@ class FeatureFactory:
         else:
             df["delta_fc_bin"] = np.nan
             df["delta_obs_bin"] = np.nan
-
-        # Forecast trend
-        df = self._rolling_group_feature(df, "fc_consensus", "fc_trend_3h", window="3h", agg="diff")
 
         # Delta between models
         df["delta_ecmwf_gfs"] = ecmwf - gfs
@@ -285,6 +274,69 @@ class FeatureFactory:
                 rolled = pd.Series(np.nan, index=ts_index)
 
             group[out_col] = rolled.values
+            results.append(group)
+
+        return pd.concat(results).sort_index()
+
+    def _compute_all_rolling(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Compute all rolling features in a single groupby pass per (city, bin).
+        
+        Batches ~12 rolling feature computations into one loop to avoid
+        repeated groupby/sort/concat overhead.
+        """
+        # Define all rolling features to compute: (source_col, output_col, window, agg)
+        rolling_specs = []
+        if self.enabled.get("price_microstructure", True):
+            rolling_specs.extend([
+                ("mid_price", "price_velocity_1h", "1h", "slope"),
+                ("mid_price", "price_volatility_1h", "1h", "std"),
+                ("mid_price", "price_mean_1h", "1h", "mean"),
+            ])
+        if self.enabled.get("weather", True):
+            rolling_specs.extend([
+                ("obs_temp", "obs_velocity_1h", "1h", "slope"),
+                ("obs_temp", "obs_velocity_3h", "3h", "slope"),
+                ("obs_temp", "obs_acceleration", "1h", "diff_velocity"),
+                ("obs_pressure", "pressure_trend_6h", "6h", "diff"),
+            ])
+        if self.enabled.get("forecast", True):
+            rolling_specs.extend([
+                ("fc_consensus", "fc_trend_3h", "3h", "diff"),
+            ])
+
+        # Filter to specs where source column exists
+        rolling_specs = [
+            spec for spec in rolling_specs
+            if spec[0] in df.columns
+        ]
+
+        if not rolling_specs:
+            return df
+
+        results = []
+        for (city, bin_val), group in df.groupby(["city", "bin"]):
+            group = group.sort_values("timestamp")
+            ts_index = pd.DatetimeIndex(group["timestamp"])
+
+            for src_col, out_col, window, agg in rolling_specs:
+                vals = pd.Series(group[src_col].astype(float).values, index=ts_index)
+
+                if agg == "mean":
+                    rolled = vals.rolling(window, min_periods=2).mean()
+                elif agg == "std":
+                    rolled = vals.rolling(window, min_periods=2).std()
+                elif agg == "slope":
+                    rolled = self._fast_time_slope(vals, ts_index, window)
+                elif agg == "diff":
+                    rolled = self._time_diff(vals, ts_index, window)
+                elif agg == "diff_velocity":
+                    velocity = self._fast_time_slope(vals, ts_index, window)
+                    rolled = velocity - velocity.shift(1)
+                else:
+                    rolled = pd.Series(np.nan, index=ts_index)
+
+                group[out_col] = rolled.values
+
             results.append(group)
 
         return pd.concat(results).sort_index()

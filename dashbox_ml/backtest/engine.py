@@ -115,7 +115,9 @@ class BacktestEngine:
         trades["realized_return"] = trades["realized_return"].clip(-1.0, 1.0)
 
         # ── Force exit check ───────────────────────────────────────────
-        # If M7 predicts impossible > threshold, assume we exit at 0 (flat)
+        # If M7 predicts impossible > threshold, exit at cost-only loss.
+        # Position value goes to ~0 (no price recovery), only transaction
+        # costs (gas + slippage) are realized. Spread is already in label.
         m7_prob = trades.get("pred_m7_is_impossible_prob", pd.Series(np.nan, index=trades.index))
         force_exit_mask = m7_prob > self.impossible_threshold
         if force_exit_mask.any():

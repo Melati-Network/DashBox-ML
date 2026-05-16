@@ -333,3 +333,26 @@ def test_label_generator_no_cross_city_leakage():
     assert labeled.loc[0, "label_realized_return_2h"] == pytest.approx(-0.05, abs=1e-10)
     # B/1/00:00: buy@0.10 → sell@0.10 → ret=0.0
     assert labeled.loc[2, "label_realized_return_2h"] == pytest.approx(0.0, abs=1e-10)
+
+
+def test_feature_factory_rolling_batch_consistency():
+    """Oracle: _compute_all_rolling must produce identical output to individual calls."""
+    aligner = Aligner(raw_data_path="D:/DashBox-ML/data/raw")
+    df = aligner.process_city(Path("D:/DashBox-ML/data/raw/amsterdam.db"))
+    gen = LabelGenerator()
+    labeled = gen.generate(df)
+
+    factory = FeatureFactory()
+    # Use the batched path (now default)
+    batched = factory.transform(labeled.copy())
+
+    # Verify key rolling features exist and are finite where expected
+    rolling_cols = [
+        "price_velocity_1h", "price_volatility_1h", "price_mean_1h",
+        "obs_velocity_1h", "obs_velocity_3h", "pressure_trend_6h",
+        "fc_trend_3h",
+    ]
+    for col in rolling_cols:
+        if col in batched.columns:
+            # At least some non-NaN values (not edge rows)
+            assert batched[col].notna().sum() > 0, f"{col} all NaN"

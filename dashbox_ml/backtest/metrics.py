@@ -33,10 +33,15 @@ def compute_metrics(trades_df: pd.DataFrame) -> Dict:
     total_pnl = float(trades_df["pnl"].sum())
     max_drawdown = float(trades_df["drawdown"].min())
 
-    # Approximate Sharpe: annualized assuming ~252 trading days
-    # NOTE: true Sharpe should use trades_per_year; this is a baseline proxy
+    # Sharpe: annualized using actual trades-per-day from timestamps
+    # sqrt(trades_per_day * 252) gives proper annualization for sub-daily trading
+    trades_per_day = 1.0  # fallback for synthetic tests without timestamps
+    if "timestamp" in trades_df.columns and len(trades_df) > 1:
+        ts = pd.to_datetime(trades_df["timestamp"])
+        n_days = max(1, (ts.max() - ts.min()).days)
+        trades_per_day = len(trades_df) / n_days
     sharpe_approx = (
-        float(returns.mean() / returns.std() * np.sqrt(252))
+        float(returns.mean() / returns.std() * np.sqrt(trades_per_day * 252))
         if returns.std() > 0
         else 0.0
     )
