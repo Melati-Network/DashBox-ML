@@ -63,6 +63,14 @@ class CityFeatureEngine:
 
         Incremental by default: detects last cached timestamp, queries DuckDB
         for overlap+new rows, recomputes features, and merges with cache.
+
+        Overlap strategy:
+          - Query from DuckDB: rows >= last_ts - overlap (e.g. 6h).
+          - Load frozen cache rows (< since) to provide history for rolling
+            features at the overlap boundary.
+          - Concatenate frozen + queried, run FeatureFactory on combined data.
+          - Save all rows.  Frozen rows are unchanged, overlap+new rows have
+            correct features because frozen rows supply the backward history.
         """
         last_ts = self._get_last_cached_timestamp()
 
@@ -81,14 +89,40 @@ class CityFeatureEngine:
 
         logger.info(f"[{self.city}] Queried {len(df):,} aligned rows from DuckDB")
 
-        df = self._prepare_for_factory(df)
-        df = self.factory.transform(df)
+        # Load frozen history from cache to provide backward-looking history
+        # for rolling features at the overlap boundary.
+        frozen_df = pd.DataFrame()
+        if since is not None and self.cache_path.exists():
+            cached = pd.read_parquet(self.cache_path)
+            frozen_df = cached[cached["timestamp"] < since].copy()
+            # Drop temporal-derived columns so FeatureFactory recomputes them
+            # in the correct order (temporal before price_microstructure uses
+            # hours_to_resolve for market_implied_vol).
+            frozen_df = frozen_df.drop(
+                columns=["hours_to_resolve", "days_to_resolve"],
+                errors="ignore",
+            )
+            logger.info(
+                f"[{self.city}] Loaded {len(frozen_df):,} frozen rows from cache"
+            )
 
-        n_written = self._merge_with_cache(df, since, last_ts)
+        # Combine frozen history + new data, then compute features
+        combined = pd.concat([frozen_df, df], ignore_index=True)
+        combined = self._prepare_for_factory(combined)
+        combined = self.factory.transform(combined)
+
+        combined = combined.sort_values(["timestamp", "bin"]).reset_index(drop=True)
+        combined.to_parquet(self.cache_path, index=False)
+
+        # Count truly new rows (timestamp strictly greater than last cached)
+        if last_ts is not None:
+            n_new = int((combined["timestamp"] > last_ts).sum())
+        else:
+            n_new = len(combined)
+
         self._update_registry()
-
-        logger.info(f"[{self.city}] Wrote {n_written:,} truly new rows to cache")
-        return n_written
+        logger.info(f"[{self.city}] Wrote {n_new:,} truly new rows to cache")
+        return n_new
 
     def _get_last_cached_timestamp(self) -> Optional[pd.Timestamp]:
         """Return the latest timestamp in the city's feature cache, or None."""
@@ -227,41 +261,13 @@ class CityFeatureEngine:
         else:
             df["fc_lag_hours"] = pd.Series(dtype=float)
 
-        # Drop intermediate columns not needed by FeatureFactory
-        drop_cols = ["obs_time", "fc_fetched_at", "fc_snapshot_id"]
+        # Drop intermediate columns not needed by FeatureFactory.
+        # NOTE: obs_time and fc_fetched_at are kept in cache so that
+        # incremental runs can recompute obs_lag_minutes / fc_lag_hours.
+        drop_cols = ["fc_snapshot_id"]
         df = df.drop(columns=[c for c in drop_cols if c in df.columns], errors="ignore")
 
         return df.reset_index(drop=True)
-
-    def _merge_with_cache(
-        self,
-        df: pd.DataFrame,
-        since: Optional[pd.Timestamp],
-        last_ts: Optional[pd.Timestamp],
-    ) -> int:
-        """Merge new features with existing cache, handling overlap.
-
-        Drops cached rows in the overlap region and appends newly computed rows.
-        Returns the number of TRULY NEW rows (timestamp > last_ts), not overlap.
-        """
-        if not self.cache_path.exists() or since is None:
-            df.to_parquet(self.cache_path, index=False)
-            return len(df)
-
-        old_df = pd.read_parquet(self.cache_path)
-        # Drop overlap rows from cache (will be replaced by newly computed rows)
-        old_df = old_df[old_df["timestamp"] < since].copy()
-
-        combined = pd.concat([old_df, df], ignore_index=True)
-        combined = combined.sort_values(["timestamp", "bin"]).reset_index(drop=True)
-        combined.to_parquet(self.cache_path, index=False)
-
-        # Count truly new rows (timestamp strictly greater than last cached)
-        if last_ts is not None:
-            n_new = int((df["timestamp"] > last_ts).sum())
-        else:
-            n_new = len(df)
-        return n_new
 
     def _update_registry(self) -> None:
         """Update last_featured.json registry."""

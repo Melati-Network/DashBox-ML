@@ -339,14 +339,19 @@ def test_city_engine_vs_feature_factory_oracle():
 
 
 def test_city_engine_incremental_correctness():
-    """Incremental recompute should match full recompute."""
+    """Incremental recompute should match full recompute.
+
+    Uses n_ticks=500 (1000 min ~ 16.7h) so the dataset exceeds the 12h query
+    window and truly exercises the incremental boundary.
+    """
     with tempfile.TemporaryDirectory() as tmpdir:
         db_path = Path(tmpdir) / "testcity.db"
         duckdb_dir = Path(tmpdir) / "duckdb"
         cache_dir = Path(tmpdir) / "features"
         registry_dir = Path(tmpdir) / "registry"
 
-        _make_rich_city_db(db_path, n_ticks=50)
+        # 500 ticks @ 2-min = 1000 min = ~16.7h (> 12h query window)
+        _make_rich_city_db(db_path, n_ticks=500)
         ingestor = DuckDBIngestor("testcity", db_path, duckdb_dir)
         ingestor.ingest_city()
 
@@ -357,13 +362,14 @@ def test_city_engine_incremental_correctness():
             cache_dir=cache_dir,
             registry_dir=registry_dir,
         )
-        engine.run()
+        n_full = engine.run()
+        assert n_full > 0
         full_df = engine.get_cached_df().copy()
 
-        # Add 20 more ticks to SQLite
+        # Add 50 more ticks (100 min more)
         conn = sqlite3.connect(str(db_path))
         base_ts = datetime(2024, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
-        for i in range(50, 70):
+        for i in range(500, 550):
             ts = (base_ts + timedelta(minutes=i * 2)).isoformat().replace("+00:00", "")
             bin_val = [10.0, 15.0, 20.0][i % 3]
             best_bid = 0.30 + (i % 10) * 0.01
@@ -381,7 +387,8 @@ def test_city_engine_incremental_correctness():
         ingestor2.ingest_city()
 
         # Incremental feature compute
-        engine.run()
+        n_incr = engine.run()
+        assert n_incr > 0, "Expected some new rows from incremental run"
         incremental_df = engine.get_cached_df().copy()
 
         # Full recompute for comparison
