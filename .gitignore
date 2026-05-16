@@ -62,3 +62,7 @@ desktop.ini
 *.swp
 *.swo
 *~
+
+# Pipeline artifacts (generated during ingestion)
+pipeline/
+
