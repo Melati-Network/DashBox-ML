@@ -113,6 +113,12 @@ def test_city_trainer_smoke():
             )
             assert imp_path.exists(), f"Missing imputation file: {imp_path}"
 
+            # Registry entry content validation
+            assert "metrics" in entry, f"Missing metrics in {model_key} registry"
+            assert "n_rows" in entry, f"Missing n_rows in {model_key} registry"
+            assert "trained_at" in entry, f"Missing trained_at in {model_key} registry"
+            assert entry["n_rows"] >= 50, f"n_rows < 50 for {model_key}"
+
         # Registry should exist
         registry_path = tmpdir / "models" / "testcity" / "registry.json"
         assert registry_path.exists()
@@ -227,6 +233,48 @@ def test_city_trainer_vs_old_trainer_oracle():
         assert rel_diff < 0.01 or abs(city_rmse - old_rmse) < 1e-3, (
             f"RMSE mismatch: city={city_rmse}, old={old_rmse}, rel_diff={rel_diff}"
         )
+
+
+def test_city_trainer_force_retrain():
+    """force=True should retrain even if model already exists."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = Path(tmpdir)
+        _build_label_cache(tmpdir, "testcity", n_ticks=300)
+
+        trainer = CityTrainer(
+            city="testcity",
+            label_cache_dir=tmpdir / "labels",
+            model_dir=tmpdir / "models",
+            models_config=FAST_MODELS_CONFIG,
+            training_config=FAST_TRAINING_CONFIG,
+        )
+        reg1 = trainer.train_all()
+        assert len(reg1) > 0
+
+        # Without force: should skip all
+        reg2 = trainer.train_all(force=False)
+        assert len(reg2) == 0, "Expected skip without force"
+
+        # With force: should retrain
+        reg3 = trainer.train_all(force=True)
+        assert len(reg3) == len(reg1), f"Expected retrain with force, got {len(reg3)}"
+
+
+def test_city_trainer_skip_insufficient_rows():
+    """n_ticks=10 → <50 valid rows → all models skipped."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = Path(tmpdir)
+        _build_label_cache(tmpdir, "testcity", n_ticks=10)
+
+        trainer = CityTrainer(
+            city="testcity",
+            label_cache_dir=tmpdir / "labels",
+            model_dir=tmpdir / "models",
+            models_config=FAST_MODELS_CONFIG,
+            training_config=FAST_TRAINING_CONFIG,
+        )
+        registry = trainer.train_all()
+        assert len(registry) == 0, f"Expected 0 models (insufficient rows), got {len(registry)}"
 
 
 def test_orchestrator_parallel_safety():
