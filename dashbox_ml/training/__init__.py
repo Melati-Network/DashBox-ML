@@ -3,5 +3,13 @@
 from .trainer import Trainer
 from .multi_trainer import MultiTrainer
 from .model_registry import ModelRegistry
+from .city_trainer import CityTrainer
+from .orchestrator import MultiCityOrchestrator
 
-__all__ = ["Trainer", "MultiTrainer", "ModelRegistry"]
+__all__ = [
+    "Trainer",
+    "MultiTrainer",
+    "ModelRegistry",
+    "CityTrainer",
+    "MultiCityOrchestrator",
+]

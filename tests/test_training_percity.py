@@ -1,0 +1,254 @@
+"""Tests for CityTrainer / MultiCityOrchestrator (Phase 4: Training Per-City)."""
+
+import sqlite3
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from dashbox_ml.features.city_engine import CityFeatureEngine
+from dashbox_ml.ingestion.duckdb_adapter import DuckDBIngestor
+from dashbox_ml.labels.city_generator import CityLabelGenerator
+from dashbox_ml.training.city_trainer import CityTrainer
+from dashbox_ml.training.orchestrator import MultiCityOrchestrator
+from dashbox_ml.training.trainer import Trainer
+
+# Reuse helper
+import sys as _sys
+_sys.path.insert(0, str(Path(__file__).parent))
+from test_features_duckdb import _make_rich_city_db
+_sys.path.pop(0)
+
+# Minimal fast LightGBM params for tests
+FAST_MODELS_CONFIG = {
+    "baseline_dir": "baseline_v1",
+    "enabled": {
+        "m1_temp_regression": True,
+        "m4_prob_positive": True,
+        "m6_is_winning": True,
+    },
+    "m1_temp_regression": {
+        "model_name": "m1_temp_regression",
+        "objective": "regression",
+        "metric": "rmse",
+        "learning_rate": 0.1,
+        "num_leaves": 7,
+        "max_depth": 3,
+        "verbose": -1,
+        "num_boost_round": 50,
+        "early_stopping_rounds": 5,
+    },
+    "m4_prob_positive": {
+        "model_name": "m4_prob_positive",
+        "objective": "binary",
+        "metric": "auc",
+        "learning_rate": 0.1,
+        "num_leaves": 7,
+        "max_depth": 3,
+        "verbose": -1,
+        "num_boost_round": 50,
+        "early_stopping_rounds": 5,
+    },
+    "m6_is_winning": {
+        "model_name": "m6_is_winning",
+        "objective": "binary",
+        "metric": "auc",
+        "learning_rate": 0.1,
+        "num_leaves": 7,
+        "max_depth": 3,
+        "verbose": -1,
+        "num_boost_round": 50,
+        "early_stopping_rounds": 5,
+    },
+}
+
+FAST_TRAINING_CONFIG = {
+    "cv_strategy": "time_split",
+    "time_split_ratio": 0.7,
+    "seed": 42,
+}
+
+
+def _build_label_cache(tmpdir: Path, city: str, n_ticks: int = 100) -> Path:
+    """Build a label cache for testing."""
+    db_path = tmpdir / f"{city}.db"
+    duckdb_dir = tmpdir / "duckdb"
+    feature_dir = tmpdir / "features"
+    label_dir = tmpdir / "labels"
+    registry_dir = tmpdir / "registry"
+
+    _make_rich_city_db(db_path, n_ticks=n_ticks)
+    DuckDBIngestor(city, db_path, duckdb_dir).ingest_city()
+    CityFeatureEngine(city, duckdb_dir / f"{city}.duckdb", feature_dir, registry_dir).run()
+    CityLabelGenerator(city, duckdb_dir / f"{city}.duckdb", feature_dir, label_dir, registry_dir).run()
+
+    return label_dir / f"{city}_labels.parquet"
+
+
+def test_city_trainer_smoke():
+    """CityTrainer should produce model files and registry."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = Path(tmpdir)
+        _build_label_cache(tmpdir, "testcity", n_ticks=300)
+
+        trainer = CityTrainer(
+            city="testcity",
+            label_cache_dir=tmpdir / "labels",
+            model_dir=tmpdir / "models",
+            models_config=FAST_MODELS_CONFIG,
+            training_config=FAST_TRAINING_CONFIG,
+        )
+        registry = trainer.train_all()
+
+        assert len(registry) > 0
+        # Model files should exist
+        for model_key, entry in registry.items():
+            model_path = tmpdir / "models" / "testcity" / f"{entry['model_name']}.pkl"
+            assert model_path.exists(), f"Missing model file: {model_path}"
+            imp_path = model_path.with_suffix("").with_name(
+                model_path.stem + "_imputation.json"
+            )
+            assert imp_path.exists(), f"Missing imputation file: {imp_path}"
+
+        # Registry should exist
+        registry_path = tmpdir / "models" / "testcity" / "registry.json"
+        assert registry_path.exists()
+
+
+def test_city_trainer_deterministic():
+    """Same seed → identical predictions on same data."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = Path(tmpdir)
+        _build_label_cache(tmpdir, "testcity", n_ticks=300)
+
+        config1 = dict(FAST_TRAINING_CONFIG)
+        config1["seed"] = 123
+
+        trainer1 = CityTrainer(
+            city="testcity",
+            label_cache_dir=tmpdir / "labels",
+            model_dir=tmpdir / "models",
+            models_config=FAST_MODELS_CONFIG,
+            training_config=config1,
+        )
+        reg1 = trainer1.train_all()
+
+        # Force retrain with same seed
+        trainer2 = CityTrainer(
+            city="testcity",
+            label_cache_dir=tmpdir / "labels",
+            model_dir=tmpdir / "models2",
+            models_config=FAST_MODELS_CONFIG,
+            training_config=config1,
+        )
+        reg2 = trainer2.train_all(force=True)
+
+        # Load models and compare predictions on identical data
+        df = pd.read_parquet(tmpdir / "labels" / "testcity_labels.parquet")
+        df = df[df["label_actual_temp_c"].notna()].copy()
+
+        for model_key in ["m1_temp_regression"]:
+            model_file = tmpdir / "models" / "testcity" / f"{model_key}.pkl"
+            model_file2 = tmpdir / "models2" / "testcity" / f"{model_key}.pkl"
+
+            import pickle
+            with open(model_file, "rb") as f:
+                m1 = pickle.load(f)
+            with open(model_file2, "rb") as f:
+                m2 = pickle.load(f)
+
+            # Select features (same logic as Trainer)
+            exclude = ["timestamp", "city", "market_type", "target_date",
+                       "label_", "resolved_actual_temp_c",
+                       "best_bid", "best_ask", "bid_depth", "ask_depth"]
+            numeric_cols = df.select_dtypes(include=[np.number]).columns
+            features = [c for c in numeric_cols if not any(p in c for p in exclude)
+                        and c != "label_actual_temp_c"]
+            X = df[features].fillna(0)
+
+            preds1 = m1.predict(X, num_iteration=m1.best_iteration)
+            preds2 = m2.predict(X, num_iteration=m2.best_iteration)
+            np.testing.assert_allclose(preds1, preds2, rtol=1e-5, atol=1e-5)
+
+
+def test_city_trainer_vs_old_trainer_oracle():
+    """CityTrainer metrics should be close to old Trainer on same 1-city data."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = Path(tmpdir)
+        _build_label_cache(tmpdir, "testcity", n_ticks=300)
+
+        # CityTrainer path
+        city_trainer = CityTrainer(
+            city="testcity",
+            label_cache_dir=tmpdir / "labels",
+            model_dir=tmpdir / "models_city",
+            models_config=FAST_MODELS_CONFIG,
+            training_config=FAST_TRAINING_CONFIG,
+        )
+        city_reg = city_trainer.train_all()
+
+        # Old Trainer path (direct)
+        df = pd.read_parquet(tmpdir / "labels" / "testcity_labels.parquet")
+        df = df[df["label_actual_temp_c"].notna()].copy()
+
+        old_trainer = Trainer(
+            model_name="m1_temp_regression",
+            target_col="label_actual_temp_c",
+            model_type="regression",
+            params={
+                "learning_rate": 0.1,
+                "num_leaves": 7,
+                "max_depth": 3,
+                "verbose": -1,
+                "num_boost_round": 50,
+                "early_stopping_rounds": 5,
+            },
+            seed=42,
+        )
+        old_metrics = old_trainer.train_cv(df, cv_strategy="time_split", split_ratio=0.7)
+
+        # Compare metrics (within 1% relative or 1e-3 absolute)
+        city_m1 = city_reg.get("m1_temp_regression", {}).get("metrics", {})
+        if "cv_mean_test_rmse" in city_m1:
+            city_rmse = city_m1["cv_mean_test_rmse"]
+        elif "test_rmse" in city_m1:
+            city_rmse = city_m1["test_rmse"]
+        else:
+            pytest.skip("No test_rmse in city metrics")
+
+        old_rmse = old_metrics.get("test_rmse", old_metrics.get("cv_mean_test_rmse"))
+        if old_rmse is None or city_rmse is None:
+            pytest.skip("Missing RMSE for comparison")
+
+        rel_diff = abs(city_rmse - old_rmse) / max(abs(old_rmse), 1e-6)
+        assert rel_diff < 0.01 or abs(city_rmse - old_rmse) < 1e-3, (
+            f"RMSE mismatch: city={city_rmse}, old={old_rmse}, rel_diff={rel_diff}"
+        )
+
+
+def test_orchestrator_parallel_safety():
+    """3 cities in parallel → no crash, no file collision."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = Path(tmpdir)
+        cities = ["city_a", "city_b", "city_c"]
+
+        for city in cities:
+            _build_label_cache(tmpdir, city, n_ticks=200)
+
+        orch = MultiCityOrchestrator(
+            label_cache_dir=tmpdir / "labels",
+            model_dir=tmpdir / "models",
+            models_config=FAST_MODELS_CONFIG,
+            training_config=FAST_TRAINING_CONFIG,
+            max_workers=3,
+        )
+        results = orch.train_all(cities=cities)
+
+        assert len(results) == 3, f"Expected 3 cities, got {len(results)}"
+        for city in cities:
+            assert city in results, f"Missing results for {city}"
+            registry_path = tmpdir / "models" / city / "registry.json"
+            assert registry_path.exists(), f"Missing registry for {city}"
