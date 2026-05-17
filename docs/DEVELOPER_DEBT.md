@@ -148,7 +148,24 @@ it is near-chance on 1.7 d and structurally redundant with the
 distributional view. Revisit as part of D1 (likely subsumed by a
 distribution/return formulation), not maintained as a standalone target.
 
-## D10 — Pipeline integration smoke-test on time-rescaled data 🔴
+## D10 — Pipeline integration smoke-test on time-rescaled data 🟢 (2026-05-17)
+
+**RESOLVED.** `tests/test_d10_pipeline_smoke.py` — runs the WHOLE global
+pipeline (aligner→labels→features→8-model training incl. m3 +
+walk-forward + group-disjoint + price firewall + corr guard→
+MultiModelInference→FusionEngine→BacktestEngine) on the real raw DBs
+with `timestamp` rescaled to ~120 d (labels generated on the REAL 2 h
+horizon first; only the split calendar stretched). **6/6 hard asserts,
+0 skips, ~8–17 s** (evidence: cities=[amsterdam,houston,mexico-city],
+4,716 rows, span 120 d): m1+m3 trained & `cv_strategy=walk_forward`,
+ZERO LEAK_COLS/PRICE_FEATURE_COLS in any model's saved feature list,
+market OVERLAP==0 in `time_split` AND every WF fold, D5 corr metric
+recorded on a binary model, registry.json + per-model artifacts written,
+inference→fusion §9.2 schema, forced BUY_YES block → numeric backtest
+summary. Models go to a tmp dir (real `models/baseline_v1` untouched).
+This is now the regression gate for D8/D7/D14(code)/D4/D5. Results are
+**PLUMBING ONLY** — never quoted as performance (D6 stands). Original
+analysis kept below for context.
 
 **What.** There is no single test that runs the **global** pipeline
 (aligner→labels→features→training→inference→backtest) end-to-end with
