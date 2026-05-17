@@ -200,11 +200,29 @@ is huge.
 4. Retention: VPS ticks already pruned by `prune_vps.py`; the local
    archive keeps raw JSON but feature derivation is incremental and
    memory-bounded, so growth is disk-only, never RAM.
+5. **Maker-fill probability model (NEW sub-item, 2026-05-17).** The
+   collector stores **book snapshots ~every 3 min, NOT a trade tape**
+   (no last-trade/print). Therefore *whether a resting limit order would
+   have been filled, and when*, **cannot be proven from the data we
+   have** — only that the price moved. The whole maker thesis (post a
+   limit on the side the model says will move, get filled in the
+   slow-reprice window at 0 fee + rebate, then exit) rests on a
+   **fill assumption** we currently cannot validate. Options, in order
+   of fidelity: (a) collect trade-level data (Polymarket CLOB
+   trades/`last_trade_price` or the data-api) going forward; (b) a
+   microstructure fill model on the L2 snapshots (queue position +
+   book-depletion between snapshots) — explicitly an *assumption*, label
+   it as such; (c) at minimum, sensitivity analysis (optimistic /
+   pessimistic fill) so backtest PnL reports a fill-risk band, never a
+   single number. Until one exists, treat any maker-fill backtest as
+   **unvalidated** and do not size live capital on it.
 
 **Acceptance.** A documented order-book feature contract + a
 memory-bounded incremental extractor; training never touches raw JSON;
-slippage feeds the (future) net-edge/Kelly path (D2). Revisit when the
-return-spine work (D1) lands.
+slippage feeds the (future) net-edge/Kelly path (D2); **plus** a stated
+fill model (trade-level data OR a labelled microstructure assumption OR a
+reported optimistic/pessimistic band) before any maker-fill PnL is
+trusted. Revisit when the return-spine work (D1) lands.
 
 ## D12 — EEE risk/sizing completeness (spun off from D1/D2) 🔴
 
