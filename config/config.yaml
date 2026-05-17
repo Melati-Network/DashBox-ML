@@ -76,7 +76,12 @@ models:
   # Model toggles (enable as data grows)
   enabled:
     m1_temp_regression: true
-    m2_winning_bin: true
+    # D9: m2 RETIRED as a standalone target. The 39-class winning_bin
+    # objective is near-chance under the group-disjoint split and is
+    # subsumed by the distributional view (m1 → per-bin model_prob =
+    # P(bin)) + m3 return; fusion has ZERO m2 dependency (D1 demoted it).
+    # Kept config-toggleable for research; default OFF — not maintained.
+    m2_winning_bin: false
     m3_return_2h: false      # Enable when >= 15 days data
     m4_prob_positive: true
     m5_regime: true

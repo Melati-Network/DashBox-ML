@@ -225,7 +225,22 @@ models (this exact trap produced misleading backtest numbers on
 or loudly warns if a model artifact is older than its data / registry is
 inconsistent.
 
-## D9 — m2 `winning_bin` framing is weak 🔴
+## D9 — m2 `winning_bin` framing is weak 🟢 (2026-05-18)
+
+**RESOLVED — retired as a standalone target.** m2's 39-class
+`winning_bin` objective is near-chance under the correct group-disjoint
+split and is **subsumed by the distributional view** (m1 → per-bin
+`model_prob = P(bin)`) + m3 return. `fusion.py` has **zero m2
+dependency** (D1 already demoted it — m2 only appears in the module
+docstring as "demoted (unused)"). D9 makes the retirement explicit:
+`config.yaml models.enabled.m2_winning_bin: true → false` (kept
+config-toggleable for ad-hoc research, but **default OFF, not
+maintained**). Verified `tests/test_d9_m2_retired.py` 2/2 (default
+config disables m2; the fusion decision — `signal`/`net_edge`/
+`net_return`/`model_prob`/`size_usd` — is byte-identical with vs
+without injected `pred_m2*` columns, proving m2 is not in the decision
+path) + full Phase 1–3 regression 70 passed, 0 skip (D10 force-enables
+all models so its coverage is unaffected). Original analysis below.
 
 **What.** 39-class classification; under the correct group-disjoint split
 it is near-chance on 1.7 d and structurally redundant with the
