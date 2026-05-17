@@ -243,6 +243,20 @@ remain open:
 4. **BUY_NO / short side & cross-bin arbitrage (§9.3)** — Phase-1
    inference is long-YES only; the doc's overpriced-bin SELL and
    distribution arbitrage are not implemented.
+   **Concrete blocker (evidence):** the NO order book is *discarded at
+   the aligner* — `dashbox_ml/aligner/core.py:64`
+   `ticks = ticks[ticks["side"] == "YES"].copy()` and lines 235–236 drop
+   `token_id/side/token_id_no`. The collector DOES record the full
+   YES+NO dual-token pair completely (verified: hong-kong 12/12 &
+   nyc 34/34 bins have both sides; `YES_mid+NO_mid` median = 1.000), so
+   enabling BUY_NO / the YES-or-NO basket requires: (a) stop dropping
+   `side=='NO'` in the aligner and carry the NO token through
+   ingestion/features as its own series (the NO book is independent —
+   snap ratio ≈0.84–0.91, NOT exactly 1−YES, so it must be priced from
+   real NO ticks, not derived); (b) decision logic that maps the single
+   `model_prob` to BUY_YES (YES underpriced) OR BUY_NO (YES overpriced ≡
+   NO underpriced); (c) NO-book slippage via D11. Collector is fine; the
+   change is pipeline + decision, gated by D6/D11/D14.
 5. **m3/m8 wiring** — m3 predicted-return is now an output + the m8
    sign-conflict veto is applied, but m3 magnitude is not yet a primary
    sizing input (subsumed by D6: needs a trustworthy m3 first).
