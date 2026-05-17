@@ -197,7 +197,9 @@ Version-controlled (canonical reference): `docs/Edge_Extraction_Engine_Technical
 > 🧾 **Known deferred work / strategy gaps** (re-spine to return target,
 > EV/Kelly fusion, data-sufficiency, corrupt taipei, etc.) are tracked with
 > full rationale in **[`docs/DEVELOPER_DEBT.md`](docs/DEVELOPER_DEBT.md)** —
-> read it before trusting any model output.
+> read it before trusting any model output. The **sequenced execution
+> plan** (phases, dependency DAG, code-only vs calendar-gated, dates) is
+> **[`docs/DEVELOPER_DEBT_PLAN.md`](docs/DEVELOPER_DEBT_PLAN.md)**.
 
 Operational/ephemeral docs (audit reports, fix plans, work reports, strategy
 notes) are kept **locally only** under `docs/archive/` (gitignored) — they are

@@ -1,0 +1,164 @@
+# Developer Debt — Sequenced Execution Plan
+
+Companion to **[`DEVELOPER_DEBT.md`](DEVELOPER_DEBT.md)**. That file is
+*what & why* (evidence per item). This file is *in what order & when*.
+
+**Governing principle.** **D6** (≥ ~80 days of data) is **pure calendar
+time** — the collector runs 24/7 and we cannot accelerate it. Therefore
+every item that needs *real edge / statistical significance* is blocked
+behind D6, but every item that is *code correctness or measurement
+infrastructure* is **not** — and must be done **now**, while data
+accrues, so that the day D6 matures, validation is one button, not a
+month of engineering. The plan front-loads all calendar-decoupled work.
+
+**Hard rules (do not violate while executing this plan):**
+- Numbers from time-rescaled / synthetic data are **plumbing proof
+  only** — never quoted as performance (D10).
+- Nothing is performance-validated until **D6** (audit standing rule).
+- No item is "done" until its `DEVELOPER_DEBT.md` **Acceptance** is met;
+  then move it to the "Done / implemented" section there.
+- Auditor/Developer role split respected: measurement code that could
+  silently fabricate edge (D15/D11/D3) gets the same scrutiny as the
+  leakage audit.
+
+---
+
+## Dependency DAG
+
+```
+                 ┌─────────────────────────── PURE CALENDAR ──────────────────────────┐
+                 │                                                                     │
+   D13.5 (unit)  │   D6  (≥~80d data — collector only; cannot be worked, only waited)  │
+      │          │                                  │                                  │
+      ▼          └──────────────────────────────────┼──────────────────────────────────┘
+   D14(code) ◄── corrects D2                         │
+      │                                              │
+      ▼                                              ▼
+   D10 (smoke-test oracle) ──guards──► D8, D4, D5, D14(code), D3      D12.1/.2/.3/.5
+      │                                                               D13.1–.4
+   D7 (taipei 51/51) ──┐                                                  ▲
+   D8 (registry) ──────┤                                                  │
+   D4 (feat registry) ─┤                                                  │
+   D5 (corr@inference) ┘                                                  │
+                 │                                                        │
+                 ▼                                                        │
+   D15 (clean per-market dataset) ──► D12.4 (BUY_NO) ──► D3 (RR-backtest) ┘
+                 │                         ▲
+                 ▼                         │
+   D11 (orderbook extractor + maker-fill) ─┘──► feeds D14 slippage, D3
+                 │
+                 ▼
+   D9 (m2 reframe — low priority, subsumed by D1)
+```
+
+Read top-to-bottom = required order. D6 / the right-hand column are
+**calendar-gated** and worked only in Phase 4.
+
+---
+
+## Phase 0 — Spec decisions (no code; unblocks D14 + D3; this week)
+
+| Item | Action | Done when |
+|---|---|---|
+| **D13.5** | Pin the edge/threshold **unit = price-point** (`model_prob−market_prob`, USDC per $1 share). Record in the EEE doc + `config.yaml` `inference:` comments. | EEE doc + config state the unit; D14/D3 unambiguous. |
+| **D14 unit fix** | ✅ Done in this update (correction box + suggestion #2 fixed). | Recorded in `DEVELOPER_DEBT.md`. |
+
+Rationale: the D14 audit round-2 showed the fee differs **~10×**
+between price-point and return-on-capital space. No cost work below is
+meaningful until the unit is pinned. This is a decision, not code — do
+it first, it costs an afternoon and unblocks two phases.
+
+## Phase 1 — Code correctness, calendar-decoupled (do now; ordered)
+
+Each step lands behind the **D10** test once D10 exists, so do D10 first.
+
+| # | Item | Deliverable | Blocks-removed |
+|---|---|---|---|
+| 1 | **D10** | pytest: real 2-day data, timestamps rescaled > 80 d + forced signal path. Asserts 8/8 (or expected skips), 0 leak/price cols, group OVERLAP=0, corr recorded, registry+artifacts written, backtest returns numeric summary. | Becomes the regression gate for #2–#6 and Phase 2/3. |
+| 2 | **D8** | Pre-train atomic snapshot of `models/baseline_v1/*`+`registry.json` with retention; inference refuses/loudly warns on stale artifact or inconsistent registry. | Kills the misleading-numbers trap that bit us 2026-05-17. |
+| 3 | **D7** | Re-pull/`.recover` `taipei.db`; aligner+ingestion pass; detect/repair runbook in `WEEKLY_MAINTENANCE.md`. | Restores 51/51 cities → precondition for clean D6/D15. |
+| 4 | **D14 (code)** | Unit-correct `feeRate·p·(1−p)` fee in `fusion.py`; **identical** stack in backtest engine; config-driven maker/taker, `gas_cost=0`. Asserted by D10. | Makes `net_edge` venue-real (math only; threshold tuning → Phase 4). |
+| 5 | **D4** | One declarative feature-group registry; models declare allowed groups; D10 asserts no out-of-policy column reaches a model (replaces hardcoded `PRICE_FEATURE_COLS`/`LEAK_COLS` lists). | Ends the recurring "price used in two places" leak class. |
+| 6 | **D5** | Log/record `corr(model_prob, market_prob)` on the **live decision set** (covers the regression→`norm.cdf`→`model_prob` path, not just training binary); high corr → flag/suppress. | Closes the inference-side circularity gap. |
+
+**Phase 1 exit:** `pytest` (D10) green; cost stack identical
+inference≡backtest; registry safe; 51/51 cities ingest; corr recorded
+live. "Is the codebase healthy?" answerable in seconds, anytime.
+
+## Phase 2 — Measurement infra (memory-bounded, incremental)
+
+Prerequisite for **any** NO / impossible / timing / slippage number
+being real. Built like the existing DuckDB ingest: incremental,
+streaming, never materialise all books/markets in RAM.
+
+| # | Item | Deliverable |
+|---|---|---|
+| 7 | **D15** | Read-only incremental per-`condition_id` dataset builder: join `ticks`→`bin_tokens`(YES+NO)→`resolutions`/`midday_resolutions`; carry **both** YES & NO; flag/exclude dead placeholder quotes (`bid≤~0.005 & ask≥~0.995`, no depth) vs genuine terminal price; emit per (market,bin,side) entry-eligible price path + terminal outcome + elimination ts. |
+| 8 | **D11** | Order-book feature contract + memory-bounded extractor (depth@N, slippage for $Y, microprice, imbalance) streaming the archive; training never touches raw JSON; **plus** an explicit maker-fill model — trade-level data OR labelled microstructure assumption OR reported optimistic/pessimistic band (D11.5). Feeds D14 slippage + D3. |
+
+**Phase 2 exit:** D12.4 is *measurable*; slippage feeds `net_edge`;
+maker-fill PnL only ever reported with its fill-risk band.
+
+## Phase 3 — Strategy expansion (needs Phase 2; significance still D6-gated)
+
+| # | Item | Deliverable |
+|---|---|---|
+| 9 | **D12.4** | Stop dropping `side=='NO'` in `aligner/core.py:64`; carry NO as its own priced series (NO book independent — price from real NO ticks, not `1−YES`); decision maps `model_prob`→BUY_YES *or* BUY_NO; NO-book slippage via D11. |
+| 10 | **D9** | Reframe/subsume `m2 winning_bin` into the return/distribution view (or retire); not maintained standalone. |
+| 11 | **D3** | Backtest on **realized-return-after-spread** (`entry=best_ask`, `exit=best_bid`), m3-centric, group-disjoint, using the **D14** cost stack. Consumes the return label + re-spined decision. |
+
+**Phase 3 exit:** NO/cross-bin measurable; backtest uses
+realized-return-after-spread + correct costs; reproducible (NOT
+significant until D6).
+
+## Phase 4 — Validation gate + post-D6 calibration (calendar-gated)
+
+Worked **only** once D6 matures. Approx timeline (data started
+~2026-05-15; depends on collector uptime):
+
+| Checkpoint | ≈ Date | Work |
+|---|---|---|
+| ~30 days | **~2026-06-14** | D13.2 first timing-emergence sniff; sanity re-run on group-disjoint. |
+| ~80 days (**D6**) | **~2026-08-03** | Full re-run + re-audit, ≥~80 d walk-forward over market groups. m1/m2/m6/m7 validated or not. |
+| ~80–90 days | **~2026-08-13** | D13.1–.4 (timing emergence, basket prototype on `net_edge`, forecast-window knob), D9 final call. |
+
+Post-D6 calibration (needs real edge **and** real slippage from D11):
+- **D12.3** `prob_win` calibrated classifier (replaces `prob_win=model_prob`).
+- **D12.1** trained `max_drawdown_2h` risk model → Kelly `risk_cap`.
+- **D12.2** daily circuit breakers in an execution `RiskManager` (not per-row).
+- **D12.5** m3 magnitude as a primary sizing input.
+- **D14 #5** calibrate `min_net_edge`/Kelly vs the doc 12 %/20 % on real edge.
+
+**Phase 4 exit:** metrics trusted; thresholds calibrated on real edge +
+real slippage; D1–D15 Acceptances closeable.
+
+---
+
+## Status / phase index
+
+| Item | Phase | Calendar-gated? | Status |
+|---|---|---|---|
+| D1, D2 | — | — | 🟢 done |
+| D13.5 (unit) | 0 | no | 🔴 (decision pending) |
+| D14 unit fix (doc) | 0 | no | 🟢 done (this update) |
+| D10 | 1 | no | 🔴 |
+| D8 | 1 | no | 🔴 |
+| D7 | 1 | no | 🔴 |
+| D14 (code) | 1 | no (tuning→4) | 🔴 |
+| D4 | 1 | no | 🟡 |
+| D5 | 1 | no | 🟡 |
+| D15 | 2 | no (signif→D6) | 🔴 |
+| D11 | 2 | no (signif→D6) | 🔴 |
+| D12.4 | 3 | no (signif→D6) | 🔴 |
+| D9 | 3 | partial | 🔴 |
+| D3 | 3 | no (signif→D6) | 🔴 |
+| D6 | 4 | **yes (pure)** | 🔴 |
+| D12.1/.2/.3/.5 | 4 | yes | 🔴 |
+| D13.1–.4 | 4 | yes | 🔴 |
+
+**Critical path to a trustworthy first trade:**
+D13.5 → D10 → D14(code) → D15 → D11 → D3 → **D6 wait** → D12.3 +
+D14 #5 calibration.
+
+*Owner: ML/dev. Re-sequence when an item's Acceptance closes or a new
+debt lands. Linked from `README.md` and `DEVELOPER_DEBT.md`.*

@@ -9,6 +9,11 @@ item is closed. Cross-refs: `docs/Edge_Extraction_Engine_Technical_Documentation
 
 Status legend: 🔴 not started · 🟡 partially mitigated · 🟢 done (move out).
 
+> 🗺️ **Sequenced execution plan** (phases, dependency DAG, what is
+> code-only vs calendar-gated, exit criteria, dates) lives in
+> **[`docs/DEVELOPER_DEBT_PLAN.md`](DEVELOPER_DEBT_PLAN.md)**. This file
+> = *what & why*; that file = *in what order & when*.
+
 ---
 
 ## D1 — Re-spine the model zoo to return / mispricing 🟢 (2026-05-17)
@@ -297,12 +302,27 @@ NOT do (or only does implicitly) and must not be forgotten:
    are mispricing bets exited before resolution, not bin-win bets.
    Guard against future code/feature work that quietly optimises for
    resolution outcome (that path is exactly the leakage we removed).
+5. **Define the unit of "edge"/threshold explicitly (NEW, 2026-05-17;
+   D13.5).** The strategy's "+10%/+15% in 2 h", the EEE
+   `min_net_edge`=0.12/0.20 thresholds, and the D14 fee must all live in
+   **one** space — either *price-points* (`model_prob − market_prob`,
+   USDC per $1 share) or *return-on-capital* (÷ entry price `p`). They
+   are not reconciled today; D14 audit-round-2 showed the fee differs
+   **~10×** between the two, so the threshold is meaningless until the
+   unit is pinned. This is a one-time **spec decision**, not code, and it
+   **gates D14 calibration and D3 backtest**. Recommended: keep the EEE
+   **price-point** space (matches the doc's 12 %/20 % and the existing
+   `gross_edge` definition); express every cost term as USDC per $1
+   share. Record the decision in the EEE doc + config comments.
 
 **Acceptance.** When D6 data exists: (a) validate that timing behaviour
 (point 2) actually emerges (regime/`hours_to_resolve` carry signal on a
 group-disjoint holdout); (b) prototype the basket/distribution layer
 (point 3) on top of D2's `net_edge`; (c) decide the forecast-window
-knob (point 1). Until then this item only *preserves intent*.
+knob (point 1). **(d) D13.5 (edge/threshold unit) is decided and
+documented BEFORE any D14 threshold calibration — this part is not
+D6-gated and should be done now.** Until then this item only
+*preserves intent*.
 
 ## D14 — Correct per-trade cost model: gas≈0, category taker fee, maker/taker 🔴
 
@@ -356,12 +376,17 @@ i.e. the most important number in the whole engine is mis-specified.
      (+ `maker_rebate_by_category`).
    - `entry_is_taker: true` (we cross to enter), `exit_is_maker: true`
      (we post a limit to exit → fee 0 + rebate), both overridable.
-2. `fusion.py` cost stack:
-   `fee_entry = feeRate·(1−p_entry)` if taker entry else 0
-   `fee_exit  = 0 − rebate·(maker)`  if maker exit else `feeRate·(1−p_exit)`
+2. `fusion.py` cost stack — **fee in price-point space**, same units as
+   `gross_edge = model_prob − market_prob` (USDC per $1 share):
+   `fee_entry = feeRate·p_entry·(1−p_entry)` if taker entry else 0
+   `fee_exit  = −rebate·(maker)` if maker exit else `feeRate·p_exit·(1−p_exit)`
    `net_edge = gross_edge − spread_cost − gas_cost − slippage
                − fee_entry − fee_exit`
    (p_entry ≈ best_ask, p_exit ≈ best_bid).
+   ⚠️ Do **NOT** subtract `feeRate·(1−p)` here. That is fee as a
+   *fraction of capital* (return space), ≈10× larger at cheap bins;
+   mixing it with a price-point `gross_edge` over-penalises by ~10× and
+   the engine never trades. See the "Unit correction" box below.
 3. Backtest engine must use the **same** cost stack (today it only
    subtracts spread+slippage) so live and backtest agree.
 4. Expose maker/taker as a first-class execution choice (ties to EEE
@@ -371,11 +396,58 @@ i.e. the most important number in the whole engine is mis-specified.
 5. Re-evaluate the `min_net_edge` threshold ONLY after this lands AND
    D11 (real-book slippage) AND D6 (real edge) — not before.
 
+### ⚠️ Unit correction (audit round 2, 2026-05-17)
+
+Re-verified verbatim against official sources: `docs.polymarket.com/trading/fees`
+(`fee = C × feeRate × p × (1−p)`, "peaks at 50% probability ($1.25) …
+symmetrically", "Only takers pay fees") and `Polymarket/ctf-exchange`
+`docs/Overview.md` (`usdcFee = baseRate·min(price,1−price)·shares`, base
+rate = 2× the rate at $0.50). **Formula and the rate table above are
+correct** (Weather 0.05; max $1.25/100sh @ p=0.50; min fee 0.00001 USDC,
+5-dp rounding; current era has **no exponent** — Polymarket has
+versioned this, pin to the no-exponent category-rate regime).
+
+The user's reading ("fee is biggest at p≈0.50") exposed a **unit
+mismatch** in this debt's original write-up. The *same* fee reads two
+ways with two different denominators — **both true**:
+
+| p | USDC/share `0.05·p·(1−p)` (price-point) | %-of-capital `0.05·(1−p)` (return) |
+|---|---|---|
+| 0.10 | 0.0045 (0.45 pt) | **4.50%** |
+| 0.15 | 0.0064 (0.64 pt) | 4.25% |
+| 0.20 | 0.0080 (0.80 pt) | 4.00% |
+| **0.50** | **0.0125 (1.25 pt) — absolute MAX** | 2.50% |
+| 0.85 | 0.0064 (0.64 pt) | **0.75%** |
+| 0.90 | 0.0045 (0.45 pt) | 0.50% |
+
+- **Absolute USDC/share** = `feeRate·p·(1−p)` → bell curve, **max at
+  0.50** (what Polymarket's docs show).
+- **% of capital deployed** = divide by entry price `p` → `feeRate·(1−p)`
+  → monotonic, **max at the cheap bins** (the "4–4.5%" in Evidence #2 —
+  that figure is correct *as % of capital*).
+
+**The bug this surfaces:** `gross_edge = model_prob − market_prob` and
+`min_net_edge=0.12` are **price-points** (USDC per $1 share). The
+original implementation suggestion #2 subtracted `feeRate·(1−p)`
+(return space, 4.5% at p=0.10) from a price-point edge — a ~10× over-
+penalty (true price-point fee at p≈0.15 is ~0.64 pt, not 4.25 pt). Left
+as-is the engine would never emit a trade — same class as the latent
+`net_edge`-never-emitted bug closed in D2. Suggestion #2 is now
+corrected to `feeRate·p·(1−p)`.
+
+**Strategic consequence (feeds D12.4 / D13.3):** as % of capital the
+*cheap* side is the most fee-expensive (buy YES @ p≈0.10 ⇒ 4.5%), while
+the *expensive* side is fee-cheap (buy NO of an impossible bin @ p≈0.85
+⇒ 0.75%). The "buy NO high → resolves 1.0" thesis is fee-friendly; the
+"buy cheap YES bin" path is the fee-heavy one. Spell this out wherever
+bin/side selection is designed.
+
 **Acceptance.** `net_edge` reflects venue reality (gas≈0 + category
-taker fee + maker/taker), identical in inference and backtest, all
-config-driven and documented; thresholds revisited post-D6/D11.
-Cross-refs: corrects **D2**; depends on **D11** (slippage), informs
-**D13.3** (maker lever), gated by **D6**.
+taker fee + maker/taker) **in price-point units**, identical in
+inference and backtest, all config-driven and documented; thresholds
+revisited post-D6/D11. **Blocked-by:** the edge/threshold unit must be
+fixed first (**D13.5**). Cross-refs: corrects **D2**; depends on **D11**
+(slippage), informs **D13.3/D13.5** (maker lever, unit), gated by **D6**.
 
 ## D15 — Clean per-market resolution-joined dataset + dead-quote filter 🔴
 
