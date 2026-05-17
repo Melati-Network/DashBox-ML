@@ -239,8 +239,23 @@ inference:
   # Gaussian uncertainty proxy for temp → bin prob conversion
   sigma_proxy: "fc_disagreement_plus_half"  # fc_disagreement + 0.5
   
+  # --- D13.5 unit/space contract (decided 2026-05-17) ---
+  # Internal edge math (gross_edge, net_edge, ALL cost terms incl. the
+  # D14 trading fee = feeRate*p*(1-p)) is in PRICE-POINT space: USDC per
+  # $1 share, exactly as EEE doc §9.1. The DECISION GATE is evaluated in
+  # RETURN space:  net_return = net_edge / entry_price (entry_price ~=
+  # best_ask); trade iff net_return >= min_net_return. Reason: a fixed
+  # price-point threshold is NOT bin-invariant (0.12pt ~= 82% return at
+  # p=0.15 vs 24% at p=0.50) - brutal on the cheap bins we trade.
+  # The min_net_return NUMBER is deliberately deferred to D14#5/post-D6
+  # (DEVELOPER_DEBT_PLAN.md Phase 4) - do NOT hardcode from legacy 12/20.
+  # min_net_return: <TBD post-D6>   # Phase-1 D14(code) wires the gate
+  #
   # EEE §9.1/§11.1 decision thresholds (D1+D2 net-edge / Kelly engine)
-  min_net_edge: 0.12          # §11.1 Edge Guard minimum (0.20 preferred)
+  # min_net_edge below is the legacy PRICE-POINT value still read by
+  # fusion.py until Phase-1 D14(code) swaps the gate to the return-space
+  # rule above. Kept only so the engine runs; NOT calibrated.
+  min_net_edge: 0.12          # LEGACY price-point (see D13.5 note above)
   max_spread_pct: 0.15        # §11.1 Liquidity Guard
   min_bid_depth: 100          # §11.1 Liquidity Guard
   min_ask_depth: 100

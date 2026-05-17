@@ -829,6 +829,26 @@ else:
     signal = "HOLD"
 ```
 
+> **Implementation note — unit/space contract (D13.5 decision, 2026-05-17).**
+> All quantities in Step 1–5 above (`model_prob`, `market_prob`,
+> `gross_edge`, every cost term, `net_edge`) are kept in **price-point
+> space** — USDC per $1 share, i.e. probability/price points — exactly as
+> written here and in `DEVELOPER_DEBT.md` D14 (the trading fee subtracted
+> from `net_edge` is therefore `feeRate·p·(1−p)`, *not* `feeRate·(1−p)`;
+> see D14 "Unit correction").
+> **The decision gate, however, is evaluated in return-on-capital space:**
+> `net_return = net_edge / entry_price` (`entry_price ≈ best_ask`), and a
+> trade is taken when `net_return ≥ min_net_return`. Rationale: a fixed
+> price-point threshold is *not* bin-invariant (0.12 pt ≡ ~82 % return at
+> p≈0.15 but ~24 % at p≈0.50), brutal exactly on the cheap bins this
+> system trades; a return threshold has consistent economic meaning and
+> matches the "+X % in 2 h" intent (`DEVELOPER_DEBT.md` D13.5).
+> The numeric thresholds in this doc (`net_edge > 0.12/0.15/0.20`,
+> §9.1 Step 7 / §11.1) are to be **re-interpreted as `min_net_return`
+> and recalibrated** — the actual number is deliberately deferred to
+> D14 #5 / post-D6 (`DEVELOPER_DEBT_PLAN.md` Phase 4); do not hardcode it
+> from this doc's legacy figures. Internal EEE cost math is unchanged.
+
 ### 9.2 Decision Matrix Output
 
 | Column | Type | Description |
@@ -978,6 +998,13 @@ Every trade must pass five filters:
 | **Confidence Guard** | `prob_positive > 65%` AND `regime != 'reverse'` | High probability of profit, not a trap. |
 | **Drawdown Guard** | `max_drawdown_2h < 15%` AND `daily_drawdown < 10%` | Single trade and daily loss limits. |
 | **Time Guard** | `hold_hours <= 4` (default) OR `<= 8` (extended) AND `hours_to_resolve > 2` | Exit before resolution, avoid time decay. |
+
+> **Edge Guard unit (D13.5).** `net_edge` is computed in price-point space
+> but the Edge Guard is applied in **return space**:
+> `net_return = net_edge / entry_price ≥ min_net_return`. The `12%/20%`
+> figures above are legacy price-point values to be re-interpreted as
+> `min_net_return` and recalibrated post-D6 — see the §9.1 implementation
+> note and `DEVELOPER_DEBT.md` D13.5/D14.
 
 ### 11.2 Position Sizing: Fractional Kelly
 

@@ -58,10 +58,10 @@ Read top-to-bottom = required order. D6 / the right-hand column are
 
 ## Phase 0 — Spec decisions (no code; unblocks D14 + D3; this week)
 
-| Item | Action | Done when |
+| Item | Action | Status |
 |---|---|---|
-| **D13.5** | Pin the edge/threshold **unit = price-point** (`model_prob−market_prob`, USDC per $1 share). Record in the EEE doc + `config.yaml` `inference:` comments. | EEE doc + config state the unit; D14/D3 unambiguous. |
-| **D14 unit fix** | ✅ Done in this update (correction box + suggestion #2 fixed). | Recorded in `DEVELOPER_DEBT.md`. |
+| **D13.5** | **🟢 DECIDED 2026-05-17 — Hybrid:** internal math price-point (EEE/D14 unchanged), decision gate in return space `net_return = net_edge/entry_price ≥ min_net_return`; `min_net_return` number deferred to D14#5/Phase 4. Recorded in EEE doc §9.1+§11.1 notes, `config.yaml inference:` D13.5 block, `DEVELOPER_DEBT.md` D13.5. Gate-wiring itself is **Phase-1 D14(code)**. | 🟢 decision done |
+| **D14 unit fix** | ✅ Correction box + suggestion #2 fixed (`feeRate·p·(1−p)`). | 🟢 done |
 
 Rationale: the D14 audit round-2 showed the fee differs **~10×**
 between price-point and return-on-capital space. No cost work below is
@@ -139,8 +139,8 @@ real slippage; D1–D15 Acceptances closeable.
 | Item | Phase | Calendar-gated? | Status |
 |---|---|---|---|
 | D1, D2 | — | — | 🟢 done |
-| D13.5 (unit) | 0 | no | 🔴 (decision pending) |
-| D14 unit fix (doc) | 0 | no | 🟢 done (this update) |
+| D13.5 (unit decision) | 0 | no | 🟢 decided (Hybrid; gate-wiring → P1) |
+| D14 unit fix (doc) | 0 | no | 🟢 done |
 | D10 | 1 | no | 🔴 |
 | D8 | 1 | no | 🔴 |
 | D7 | 1 | no | 🔴 |

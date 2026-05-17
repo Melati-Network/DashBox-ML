@@ -310,10 +310,24 @@ NOT do (or only does implicitly) and must not be forgotten:
    are not reconciled today; D14 audit-round-2 showed the fee differs
    **~10×** between the two, so the threshold is meaningless until the
    unit is pinned. This is a one-time **spec decision**, not code, and it
-   **gates D14 calibration and D3 backtest**. Recommended: keep the EEE
-   **price-point** space (matches the doc's 12 %/20 % and the existing
-   `gross_edge` definition); express every cost term as USDC per $1
-   share. Record the decision in the EEE doc + config comments.
+   **gates D14 calibration and D3 backtest**.
+
+   **🟢 DECIDED 2026-05-17 — Hybrid.** Internal edge math
+   (`gross_edge`, `net_edge`, **all** cost terms incl. the D14 fee
+   `feeRate·p·(1−p)`) stays in **price-point** space exactly as EEE
+   §9.1 / D14 (cost-correct, leakage-safe, EEE math unchanged). The
+   **decision gate is evaluated in return space**:
+   `net_return = net_edge / entry_price` (`entry_price ≈ best_ask`),
+   trade iff `net_return ≥ min_net_return`. Reason: a fixed price-point
+   threshold is not bin-invariant (0.12 pt ≈ 82 % return at p≈0.15 vs
+   24 % at p≈0.50) — brutal on the cheap bins we trade — while a return
+   threshold has consistent economic meaning and matches the "+X %/2 h"
+   intent. The `min_net_return` **number stays deferred** to D14 #5 /
+   post-D6 (Plan Phase 4); the legacy `min_net_edge=0.12/0.20` are NOT
+   to be hardcoded. **Recorded in:** EEE doc §9.1 implementation note +
+   §11.1 Edge-Guard note; `config.yaml inference:` D13.5 block;
+   `DEVELOPER_DEBT_PLAN.md` Phase 0. **Wiring the return-space gate is
+   Phase-1 D14(code)** — this item only recorded the decision.
 
 **Acceptance.** When D6 data exists: (a) validate that timing behaviour
 (point 2) actually emerges (regime/`hours_to_resolve` carry signal on a
