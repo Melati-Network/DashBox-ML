@@ -401,6 +401,55 @@ verifies it is back Up).
 
 ---
 
+## 2026-05-17: Training crash fix + label-leakage audit & fix
+
+**By:** AI Auditor/Dev (Claude Opus 4.7). No git commit/push performed
+(working tree only; user commits when ready).
+
+### Training pipeline crash (was: 0/7 models) — FIXED + verified
+- `trainer.py:305` called `len(splits)` where `splits` is a lazy
+  `itertools.chain` (line 263) → `TypeError` on **every** walk-forward
+  run regardless of data span (would also have killed the 1yr×51city
+  run). Fixed → use `cv_folds` (already counted; already used at line
+  294). Empirical: 0/7 → **7/7** on real `featured_v1.parquet`.
+- `trainer.py:452` `log_loss(y, preds)` failed when a fold's `y_true`
+  had fewer classes than `num_class` (m2: 23 vs 39). Fixed → explicit
+  `labels=np.arange(preds.shape[1])`.
+
+### CRITICAL: label leakage — AUDITED, primary defect FIXED, residual OPEN
+Audit doc: `docs/archive/AUDIT_LABEL_LEAKAGE_2026-05-17.md`.
+- **Primary (code defect, FIXED):** `Trainer.exclude_patterns` is a
+  substring blocklist that missed bare `winning_bin` and `actual_temp_c`
+  (post-resolution ground truth). Proven: every global model used them as
+  features; `(bin==winning_bin)` reproduced `label_is_winning` at acc
+  **1.000**; m7 perfectly determined (0/319 ambiguous groups). Fix:
+  added exact-name `LEAK_COLS={'winning_bin','actual_temp_c'}` guard +
+  `resolved_actual_temp_c`→`resolved_` family + a `RuntimeError`
+  tripwire + a "dropped leak columns" log. Verified: **0/7** models
+  contain a leak column (73 feats); m1 train_rmse 0.086→0.130
+  (de-memorised); m2/m4/m5/m8 ~unchanged (their high train was ordinary
+  1.7-day overfit, not this leak).
+- **Residual (OPEN, separate scope):** m6/m7 still ~0.999 train AUC.
+  Shown empirically NOT the column leak and NOT price-as-answer (raw
+  `mid_price` AUC only 0.53–0.61). Most likely **group/temporal split
+  leakage** — `label_is_winning`/`is_impossible` are per-(city,
+  target_date) market outcomes shared across rows, but the split is by
+  row timestamp → same market in train & test. Requires a group-aware
+  split + ≥~80 days before m6/m7 can be trusted. Recorded in audit §7,
+  not fixed here, explicitly not silently passed.
+
+### Docs
+- `README.md`: new "Training — Correct End-to-End Procedure" (backup
+  step, run, metric sanity table, leakage red-flags, open limitation).
+- `docs/archive/AUDIT_LABEL_LEAKAGE_2026-05-17.md`: formal finding
+  (gitignored archive — local history, per docs policy).
+
+### Files touched
+`dashbox_ml/training/trainer.py` (3 fixes), `README.md`, `WORKLOG.md`,
+`docs/archive/AUDIT_LABEL_LEAKAGE_2026-05-17.md` (untracked/gitignored).
+
+---
+
 ## Next: Model Validation on 30-Day Data
 
 - P1.4: Full pipeline run on 30 days (all 51 cities)

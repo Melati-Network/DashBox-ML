@@ -11,17 +11,82 @@ Raw DBs (51 cities) → Aligner → Labels → Features → Training → Inferen
 ## Quick Start
 
 ```bash
-# Run full pipeline
-python run_pipeline.py --stage all
-
-# Or run individual stages
-python scripts/run_aligner.py
-python scripts/run_labels.py
-python scripts/run_features.py
-python scripts/run_training.py
-python scripts/run_inference.py
-python scripts/run_backtest.py
+python run_pipeline.py --stage all     # aligner → labels → features → training → inference → backtest
 ```
+
+For a correct, reproducible, leakage-aware run, follow the procedure below
+— do not just run the line above and trust the numbers.
+
+## Training — Correct End-to-End Procedure
+
+> Read this whole section before training. Near-perfect metrics here are
+> almost always **leakage or overfitting**, not edge. The pipeline has had
+> confirmed label-leakage bugs (see
+> `docs/archive/AUDIT_LABEL_LEAKAGE_2026-05-17.md`).
+
+### Step 0 — Fresh data + GATE (prerequisite)
+
+Training is only as honest as its data. First get current data and pass
+the data GATE — follow **[`docs/WEEKLY_MAINTENANCE.md`](docs/WEEKLY_MAINTENANCE.md)**
+(delta sync → `analyze_ingestion.py` GATE → DuckDB ingest). Do not train
+on data that failed the GATE.
+
+### Step 1 — Back up the previous models (training is destructive)
+
+`run_training.py` **overwrites** `models/baseline_v1/` (every `*.pkl`,
+`*_label_encoder.pkl`, `*_feature_importance.csv`, `registry.json`) in
+place — there is no built-in versioning. Snapshot first so you can revert:
+
+```powershell
+$ts = Get-Date -Format "yyyyMMdd_HHmmss"
+robocopy D:\DashBox-ML\models\baseline_v1 "D:\dashbox_backups\models\$ts" /MIR /R:1 /W:1
+```
+
+Revert = copy that folder back over `models\baseline_v1`. (Reverting only
+restores artifacts; it does not undo a code change.)
+
+### Step 2 — Run the pipeline
+
+```powershell
+python run_pipeline.py --stage all
+# or stage-by-stage (same order):
+#   run_aligner → run_labels → run_features → run_training → run_inference → run_backtest
+```
+
+Watch the training log: it must end with `Trained 7/7 models
+successfully`. Each model logs `dropped post-resolution leak columns
+['actual_temp_c', 'winning_bin']` — that line **must appear** (it is the
+leak guard working). If a `Label-leak columns reached feature set`
+`RuntimeError` appears, stop and investigate — never ship that model.
+
+### Step 3 — Sanity-read the metrics (the real GATE)
+
+For every model compare **train vs test**, and judge by the **test**
+metric only:
+
+| Symptom | Verdict |
+|---|---|
+| `train_auc ≈ 0.999` **and** `test_auc` also very high on **< ~80 days** of data | ❌ Not trusted — too little data and/or **group leakage** (the same `(city,target_date)` market in both train and test). Known **OPEN** issue (audit §7). |
+| Huge train↔test gap (e.g. train_rmse 0.09 vs test 0.65) | ⚠️ Overfit — expected on tiny spans; not deployable. |
+| Inference warns `no imputation value for winning_bin` / `actual_temp_c` | ❌ Column leak regressed — stop. |
+| Reasonable, *stable* test metric on **≥ ~80 days** with walk-forward CV active (`Walk-forward active: N fold(s)`, N≥2) | ✅ Candidate worth a backtest. |
+
+Data span is logged as `Data span: N days`. Below ~14 days there is only a
+single time split (no CV) and **no metric is trustworthy** — collect more
+calendar days before drawing conclusions.
+
+### Step 4 — Backtest only a model that passed Step 3
+
+`run_backtest.py` runs on the held-out test slice. A backtest of a leaky
+or single-split model is meaningless — treat its PnL as noise until the
+model has passed Step 3 on a sufficient span.
+
+### Known limitation (do not skip)
+
+`label_is_winning` / `label_is_impossible` are per-`(city,target_date)`
+market outcomes. Until the train/test split is **group-aware** (split by
+market, not by row timestamp) and run on ≥ ~80 days, m6/m7 AUCs are **not
+validated** — see audit §7. This is an open item, not a solved one.
 
 ## Operations — VPS Data Sync & Ingestion
 

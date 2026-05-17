@@ -15,6 +15,14 @@ from sklearn.preprocessing import LabelEncoder
 
 logger = logging.getLogger(__name__)
 
+# Post-resolution ground-truth columns: known ONLY after the market
+# resolves, so they must NEVER be model inputs (label leakage). These are
+# excluded by EXACT name in _select_features, independent of the substring
+# exclude_patterns. The `label_` / `resolved_` families are handled by the
+# patterns; this set catches the bare outcome columns that slip through
+# (audit 2026-05-17: docs/archive/AUDIT_LABEL_LEAKAGE_2026-05-17.md).
+LEAK_COLS = {"winning_bin", "actual_temp_c"}
+
 
 class Trainer:
     """Train and evaluate LightGBM models."""
@@ -40,7 +48,7 @@ class Trainer:
             "market_type",
             "target_date",
             "label_",
-            "resolved_actual_temp_c",
+            "resolved_",
             "best_bid",
             "best_ask",
             "bid_depth",
@@ -62,11 +70,19 @@ class Trainer:
         self.imputation_values: Dict[str, float] = {}
 
     def _select_features(self, df: pd.DataFrame) -> List[str]:
-        """Auto-select numeric feature columns."""
-        if self.feature_cols:
-            return [c for c in self.feature_cols if c in df.columns]
+        """Auto-select numeric feature columns.
 
-        exclude = set()
+        Hard guard: post-resolution ground-truth columns (LEAK_COLS) are
+        excluded by EXACT name regardless of the substring patterns — they
+        are only known after the market resolves and would leak the label
+        (audit 2026-05-17). A defensive tripwire re-checks the final set.
+        """
+        if self.feature_cols:
+            return [c for c in self.feature_cols
+                    if c in df.columns and c not in LEAK_COLS]
+
+        exclude = {c for c in LEAK_COLS if c in df.columns}
+        leak_present = sorted(exclude)
         for col in df.columns:
             for pat in self.exclude_patterns:
                 if pat in col:
@@ -75,6 +91,15 @@ class Trainer:
         # Also exclude non-numeric
         numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
         features = [c for c in numeric_cols if c not in exclude and c != self.target_col]
+        leaked = [c for c in features if c in LEAK_COLS]
+        if leaked:  # must never happen — refactor tripwire
+            raise RuntimeError(
+                f"Label-leak columns reached feature set for "
+                f"{self.model_name}: {leaked}")
+        if leak_present:
+            logger.info(
+                f"{self.model_name}: dropped post-resolution leak columns "
+                f"{leak_present}")
         logger.info(f"Auto-selected {len(features)} features for {self.model_name}")
         return features
 
@@ -301,8 +326,11 @@ class Trainer:
         aggregate["cv_folds"] = cv_folds
         aggregate["cv_strategy"] = cv_strategy
 
-        # If multiple folds, retrain final model on all data with a validation holdout
-        if len(splits) > 1:
+        # If multiple folds, retrain final model on all data with a validation holdout.
+        # NOTE: use cv_folds (the actual number of folds consumed), NOT
+        # len(splits) — `splits` is a lazy itertools.chain with no __len__,
+        # so len() would raise on EVERY walk-forward run (any data span).
+        if cv_folds > 1:
             logger.info("Retraining final model on full dataset with validation holdout")
             # Reserve last 10% by time as validation for early stopping
             df = df.sort_values("timestamp").reset_index(drop=True)
@@ -447,9 +475,14 @@ class Trainer:
             }
         elif self.model_type == "multiclass":
             preds_class = np.argmax(preds, axis=1)
+            # Pass the full class set explicitly: a CV fold's y_true may
+            # contain fewer distinct classes than the model's num_class
+            # (= preds.shape[1]); without labels=, sklearn log_loss raises
+            # "y_true and y_prob contain different number of classes".
             return {
                 f"{prefix}accuracy": float(accuracy_score(y, preds_class)),
-                f"{prefix}logloss": float(log_loss(y, preds)),
+                f"{prefix}logloss": float(
+                    log_loss(y, preds, labels=np.arange(preds.shape[1]))),
             }
         return {}
 
