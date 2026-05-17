@@ -73,10 +73,11 @@ class MultiTrainer:
         # see the contract's own price (circular edge — EEE doc 785-797;
         # docs/DEVELOPER_DEBT.md D4). Return/microstructure/behavioural
         # models (m3,m4,m5,m8) legitimately may use price.
+        # D4: default is the single-source policy registry, not a
+        # second hardcoded copy. Config may still override.
+        from dashbox_ml.training.feature_policy import PRICE_EXOGENOUS_MODELS
         pe_models = self.training_config.get(
-            "price_exogenous_models",
-            ["m1_temp_regression", "m2_winning_bin",
-             "m6_is_winning", "m7_is_impossible"])
+            "price_exogenous_models", sorted(PRICE_EXOGENOUS_MODELS))
 
         return Trainer(
             model_name=model_name,

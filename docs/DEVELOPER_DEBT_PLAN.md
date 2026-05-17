@@ -78,7 +78,7 @@ Each step lands behind the **D10** test once D10 exists, so do D10 first.
 | 2 | **D8** ✅ | `model_guard.py`: pre-train atomic snapshot+retention (wired in run_training); `check_registry_health` in run_inference refuses/loud-warns on missing/inconsistent/stale models. Config `snapshot_retain`/`strict_registry`. **DONE — 8/8 unit tests + D10 green.** | done |
 | 3 | **D7** 🟡 | Detector (`analyze_ingestion` → `CORRUPT`) + quarantine + `WEEKLY_MAINTENANCE.md` runbook + tests **DONE**; taipei `ticks` unrecoverable locally → **re-pull from VPS still open** (maintainer creds). | partial — 50/51 clean; taipei pending re-pull |
 | 4 | **D14 (code)** ✅ | `utils/cost_model.py` (single source) used identically by fusion + backtest: `feeRate·p·(1−p)`, taker-only, maker 0, gas 0; D13.5 return-space gate wired. **DONE — 7/7 + D10 + backtest regression green.** Threshold NUMBER stays Phase 4. | done |
-| 5 | **D4** | One declarative feature-group registry; models declare allowed groups; D10 asserts no out-of-policy column reaches a model (replaces hardcoded `PRICE_FEATURE_COLS`/`LEAK_COLS` lists). | Ends the recurring "price used in two places" leak class. |
+| 5 | **D4** ✅ | `feature_policy.py`: declarative `FEATURE_GROUPS` + `allowed_for` roles; `banned_columns`/`assert_no_banned` single enforcement; trainer/multi_trainer consume it (no hardcoded copies). **DONE — 6/6 + regression.** | done |
 | 6 | **D5** | Log/record `corr(model_prob, market_prob)` on the **live decision set** (covers the regression→`norm.cdf`→`model_prob` path, not just training binary); high corr → flag/suppress. | Closes the inference-side circularity gap. |
 
 **Phase 1 exit:** `pytest` (D10) green; cost stack identical
@@ -145,7 +145,7 @@ real slippage; D1–D15 Acceptances closeable.
 | D8 | 1 | no | 🟢 done (snapshot + staleness guard; 8/8 tests) |
 | D7 | 1 | no | 🟡 detector+runbook+quarantine+tests done; taipei re-pull (VPS creds) open |
 | D14 (code) | 1 | no (tuning→4) | 🟢 done (cost_model; fusion≡backtest; 7/7 + regression) |
-| D4 | 1 | no | 🟡 |
+| D4 | 1 | no | 🟢 done (feature_policy.py single source; 6/6 + regression) |
 | D5 | 1 | no | 🟡 |
 | D15 | 2 | no (signif→D6) | 🔴 |
 | D11 | 2 | no (signif→D6) | 🔴 |

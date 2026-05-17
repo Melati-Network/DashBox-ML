@@ -84,7 +84,21 @@ the return label and the re-spined decision (depends on D1/D2).
 **Acceptance.** Backtest PnL computed from realized-return-after-spread on
 group-disjoint, ≥~80-day data; documented.
 
-## D4 — Single source-of-truth price-feature taxonomy 🟡
+## D4 — Single source-of-truth price-feature taxonomy 🟢 (2026-05-18)
+
+**RESOLVED.** New `dashbox_ml/training/feature_policy.py` is the ONE
+declarative registry: `FEATURE_GROUPS` (post-resolution-truth /
+contract-price) with per-group `allowed_for` model roles
+(`outcome` = price-exogenous m1/m2/m6/m7 vs `return_microstructure`
+m3/m4/m5/m8); `LEAK_COLS`/`PRICE_FEATURE_COLS` are now DERIVED from it,
+`banned_columns(price_exogenous)` + `assert_no_banned()` are the single
+enforced policy/tripwire. `trainer.py` no longer defines its own copies
+(re-exports for back-compat — same objects); `multi_trainer.py`'s
+price-exogenous default now reads `PRICE_EXOGENOUS_MODELS` from the
+policy (no 2nd hardcoded list). Behaviour-preserving (membership
+identical). Verified: `tests/test_d4_feature_policy.py` 6/6 + D10 6/6 +
+`test_pipeline.py` + D14/D8/D7 — **49 passed, 0 skip**. Original
+analysis kept below.
 
 **What.** Implemented #1 hardcodes a `PRICE_FEATURE_COLS` set in
 `trainer.py` and a per-model `price_exogenous` flag. This should become a

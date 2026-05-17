@@ -15,30 +15,16 @@ from sklearn.preprocessing import LabelEncoder
 
 logger = logging.getLogger(__name__)
 
-# Post-resolution ground-truth columns: known ONLY after the market
-# resolves, so they must NEVER be model inputs (label leakage). These are
-# excluded by EXACT name in _select_features, independent of the substring
-# exclude_patterns. The `label_` / `resolved_` families are handled by the
-# patterns; this set catches the bare outcome columns that slip through
-# (audit 2026-05-17: docs/archive/AUDIT_LABEL_LEAKAGE_2026-05-17.md).
-LEAK_COLS = {"winning_bin", "actual_temp_c"}
-
-# Contract-price / market-microstructure-derived columns. Feeding these
-# into a model whose output forms `model_prob` makes the edge circular:
-# `gross_edge = model_prob - market_prob` is only meaningful if model_prob
-# is computed WITHOUT the market's own price (EEE doc lines 785-797;
-# fusion methodology finding 2026-05-17, docs/DEVELOPER_DEBT.md D4/D5).
-# Excluded by EXACT name when a Trainer is constructed price_exogenous=True
-# (outcome / model_prob models: m1,m2,m6,m7). Return / microstructure /
-# behavioural models (m3,m4,m5,m8) legitimately MAY use price.
-PRICE_FEATURE_COLS = {
-    "mid_price", "spread", "spread_pct", "depth_imbalance", "book_imbalance",
-    "bid_ask_ratio", "price_velocity_1h", "price_volatility_1h",
-    "price_mean_1h", "price_acceleration", "market_implied_vol",
-    "volume_proxy", "price_vs_fc", "price_vs_obs", "obs_vel_x_price_vel",
-    "fc_disagreement_x_spread",
-    "best_bid", "best_ask", "bid_depth", "ask_depth",
-}
+# D4: the feature-group policy (LEAK_COLS / PRICE_FEATURE_COLS, which
+# model role may use which group, the tripwire) is now declared in ONE
+# place — dashbox_ml/training/feature_policy.py. These names are
+# RE-EXPORTED here only for backward compatibility; never redefine them.
+from dashbox_ml.training.feature_policy import (  # noqa: E402
+    LEAK_COLS,
+    PRICE_FEATURE_COLS,
+    assert_no_banned,
+    banned_columns,
+)
 
 
 class Trainer:
@@ -110,9 +96,7 @@ class Trainer:
         are only known after the market resolves and would leak the label
         (audit 2026-05-17). A defensive tripwire re-checks the final set.
         """
-        banned = set(LEAK_COLS)
-        if self.price_exogenous:
-            banned |= PRICE_FEATURE_COLS
+        banned = banned_columns(self.price_exogenous)  # D4: single policy
 
         if self.feature_cols:
             return [c for c in self.feature_cols
@@ -129,11 +113,8 @@ class Trainer:
         # Also exclude non-numeric
         numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
         features = [c for c in numeric_cols if c not in exclude and c != self.target_col]
-        bad = [c for c in features if c in banned]
-        if bad:  # must never happen — refactor tripwire
-            raise RuntimeError(
-                f"Banned (leak/price) columns reached feature set for "
-                f"{self.model_name}: {bad}")
+        # D4: centralised tripwire (raises if any banned col slipped through)
+        assert_no_banned(features, self.price_exogenous, self.model_name)
         if price_dropped:
             logger.info(
                 f"{self.model_name}: price-exogenous — dropped "
