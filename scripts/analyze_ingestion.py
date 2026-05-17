@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""
+analyze_ingestion.py — READ-ONLY data-quality / debug dashboard.
+
+Inspects the LOCAL collector databases (and, if present, the per-city DuckDB
+store) so you can judge data quality *before* syncing/overwriting from the VPS.
+
+It never writes, never deletes, needs no secrets, and (for the default
+sqlite source) uses only the standard library.
+
+Usage:
+    python scripts/analyze_ingestion.py                 # raw data/raw/*.db
+    python scripts/analyze_ingestion.py --source duckdb # pipeline/db/*.duckdb
+    python scripts/analyze_ingestion.py --data-dir D:/DashBox-ML/data/raw
+    python scripts/analyze_ingestion.py --city amsterdam --json
+
+What it reports per city:
+    span (days), ticks, YES ticks, price-valid, rows that SURVIVE the
+    bin_tokens+market_info join (≈ what reaches features), observations,
+    forecast snapshots, resolutions, obs/forecast stale-duplicate %,
+    obs_valid_time / forecast_content_hash coverage (fix landed?),
+    bogus run_hour, max tick gap, and a per-city STATUS verdict.
+"""
+
+import argparse
+import json
+import os
+import sqlite3
+import sys
+from glob import glob
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def _cols(conn, table):
+    try:
+        return [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+    except Exception:
+        return []
+
+
+def _tables(conn):
+    try:
+        return [r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")]
+    except Exception:
+        return []
+
+
+def _one(conn, sql, params=()):
+    try:
+        r = conn.execute(sql, params).fetchone()
+        return r[0] if r else None
+    except Exception:
+        return None
+
+
+def analyze_city(db_path: Path) -> dict:
+    city = db_path.stem
+    d = {"city": city, "issues": [], "status": "OK"}
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    except Exception as e:
+        return {"city": city, "status": "OPEN_ERROR", "issues": [str(e)]}
+
+    try:
+        tabs = _tables(conn)
+        for req in ("ticks", "observations", "forecast_snapshots"):
+            if req not in tabs:
+                d["issues"].append(f"missing table {req}")
+
+        # ---- ticks ----
+        d["ticks"] = _one(conn, "SELECT COUNT(*) FROM ticks") or 0
+        d["yes"] = _one(conn, "SELECT COUNT(*) FROM ticks WHERE side='YES'") or 0
+        tmin = _one(conn, "SELECT MIN(timestamp) FROM ticks")
+        tmax = _one(conn, "SELECT MAX(timestamp) FROM ticks")
+        d["t_min"], d["t_max"] = (tmin or "")[:16], (tmax or "")[:16]
+        span = None
+        if tmin and tmax:
+            import datetime as _dt
+            try:
+                a = _dt.datetime.fromisoformat(tmin)
+                b = _dt.datetime.fromisoformat(tmax)
+                span = round((b - a).total_seconds() / 86400.0, 2)
+            except Exception:
+                pass
+        d["span_days"] = span
+        d["price_valid"] = _one(
+            conn, "SELECT COUNT(*) FROM ticks WHERE side='YES' "
+            "AND best_bid>0.001 AND best_ask>0.001 AND best_ask>=best_bid") or 0
+        d["bad_price"] = _one(
+            conn, "SELECT COUNT(*) FROM ticks WHERE best_bid<=0 OR best_ask<=0 "
+            "OR best_ask<best_bid") or 0
+
+        # rows that survive the feature joins (≈ what training actually sees)
+        if {"bin_tokens", "market_info"} <= set(tabs):
+            d["survives_join"] = _one(conn, """
+                SELECT COUNT(*) FROM ticks t
+                JOIN bin_tokens b ON t.token_id=b.token_id_yes AND t.bin=b.bin
+                JOIN market_info m ON b.condition_id=m.condition_id
+                WHERE t.side='YES' AND t.best_bid>0.001 AND t.best_ask>0.001
+                  AND t.best_ask>=t.best_bid""") or 0
+        else:
+            d["survives_join"] = 0
+        d["join_pct"] = (round(100.0 * d["survives_join"] / d["yes"], 1)
+                         if d["yes"] else 0.0)
+
+        # max tick gap (hours)
+        try:
+            rows = conn.execute(
+                "SELECT timestamp FROM ticks ORDER BY timestamp").fetchall()
+            import datetime as _dt
+            mg = 0.0
+            prev = None
+            for (ts,) in rows:
+                try:
+                    cur = _dt.datetime.fromisoformat(ts)
+                except Exception:
+                    continue
+                if prev is not None:
+                    mg = max(mg, (cur - prev).total_seconds() / 3600.0)
+                prev = cur
+            d["max_gap_h"] = round(mg, 1)
+        except Exception:
+            d["max_gap_h"] = None
+
+        # ---- observations ----
+        ocols = _cols(conn, "observations")
+        d["obs"] = _one(conn, "SELECT COUNT(*) FROM observations") or 0
+        if "obs_valid_time" in ocols:
+            nn = _one(conn, "SELECT COUNT(*) FROM observations "
+                      "WHERE obs_valid_time IS NOT NULL") or 0
+            d["obs_valid_time"] = f"{nn}/{d['obs']}"
+        else:
+            d["obs_valid_time"] = "ABSENT"
+        # stale-duplicate %: consecutive identical (temp_c, humidity)
+        try:
+            rs = conn.execute("SELECT temp_c,humidity FROM observations "
+                              "ORDER BY timestamp").fetchall()
+            dup = sum(1 for i in range(1, len(rs)) if rs[i] == rs[i - 1])
+            d["obs_dup_pct"] = round(100.0 * dup / max(len(rs) - 1, 1))
+        except Exception:
+            d["obs_dup_pct"] = None
+
+        # ---- forecast_snapshots ----
+        fcols = _cols(conn, "forecast_snapshots")
+        d["fc"] = _one(conn, "SELECT COUNT(*) FROM forecast_snapshots") or 0
+        if "forecast_content_hash" in fcols:
+            nn = _one(conn, "SELECT COUNT(*) FROM forecast_snapshots "
+                      "WHERE forecast_content_hash IS NOT NULL") or 0
+            d["fc_hash"] = f"{nn}/{d['fc']}"
+        else:
+            d["fc_hash"] = "ABSENT"
+        if "run_hour" in fcols:
+            rh = conn.execute("SELECT DISTINCT run_hour FROM forecast_snapshots "
+                              "WHERE run_hour IS NOT NULL").fetchall()
+            d["run_hour_vals"] = sorted({r[0] for r in rh})[:6]
+        try:
+            rs = conn.execute("SELECT ecmwf_peak,gfs_peak,icon_peak "
+                              "FROM forecast_snapshots ORDER BY id").fetchall()
+            dup = sum(1 for i in range(1, len(rs)) if rs[i] == rs[i - 1])
+            d["fc_dup_pct"] = round(100.0 * dup / max(len(rs) - 1, 1))
+        except Exception:
+            d["fc_dup_pct"] = None
+
+        # ---- resolutions (can we label m1/m2/is_winning?) ----
+        d["res"] = _one(conn, "SELECT COUNT(*) FROM resolutions") or 0 \
+            if "resolutions" in tabs else 0
+        d["midday"] = _one(conn, "SELECT COUNT(*) FROM midday_resolutions") or 0 \
+            if "midday_resolutions" in tabs else 0
+
+        # ---- per-city verdict ----
+        if d["yes"] == 0:
+            d["status"] = "NO_TICKS"
+        elif d["survives_join"] == 0:
+            d["status"] = "JOIN_FAIL"        # data won't reach features
+        elif d["res"] == 0:
+            d["status"] = "NO_RESOLUTION"    # can't train m1/m2/is_winning yet
+        elif d["span_days"] is not None and d["span_days"] < 1:
+            d["status"] = "THIN"
+        elif d["bad_price"] and d["bad_price"] > 0:
+            d["status"] = "PRICE_WARN"
+        else:
+            d["status"] = "OK"
+    finally:
+        conn.close()
+    return d
+
+
+def duckdb_coverage(duckdb_dir: Path) -> list:
+    dbs = sorted(glob(str(duckdb_dir / "*.duckdb")))
+    if not dbs:
+        return []
+    try:
+        import duckdb
+    except ImportError:
+        return [{"_warn": "duckdb not installed; skipping DuckDB coverage"}]
+    out = []
+    for f in dbs:
+        city = os.path.basename(f).replace(".duckdb", "")
+        try:
+            c = duckdb.connect(f, read_only=True)
+            tk = c.execute("SELECT COUNT(*),MIN(timestamp),MAX(timestamp) "
+                           "FROM ticks").fetchone()
+            ocols = [r[1] for r in c.execute(
+                "PRAGMA table_info('observations')").fetchall()]
+            ov = (c.execute("SELECT COUNT(*) FROM observations "
+                            "WHERE obs_valid_time IS NOT NULL").fetchone()[0]
+                  if "obs_valid_time" in ocols else "ABSENT")
+            c.close()
+            out.append({"city": city, "duck_ticks": tk[0],
+                        "duck_min": str(tk[1])[:16], "duck_max": str(tk[2])[:16],
+                        "duck_obs_valid": ov})
+        except Exception as e:
+            out.append({"city": city, "error": str(e)})
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Read-only data-quality dashboard")
+    ap.add_argument("--source", choices=["sqlite", "duckdb"], default="sqlite")
+    ap.add_argument("--data-dir", default=str(REPO / "data" / "raw"))
+    ap.add_argument("--duckdb-dir", default=str(REPO / "pipeline" / "db"))
+    ap.add_argument("--city", help="analyze a single city slug")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args()
+
+    if args.source == "duckdb":
+        rows = duckdb_coverage(Path(args.duckdb_dir))
+        print(json.dumps(rows, indent=2, default=str) if args.json
+              else "\n".join(str(r) for r in rows) or "(no DuckDB files)")
+        return
+
+    data_dir = Path(args.data_dir)
+    dbs = sorted(glob(str(data_dir / "*.db")))
+    if args.city:
+        dbs = [p for p in dbs if Path(p).stem == args.city]
+    if not dbs:
+        print(f"No *.db in {data_dir}", file=sys.stderr)
+        sys.exit(1)
+
+    results = [analyze_city(Path(p)) for p in dbs]
+    if args.json:
+        print(json.dumps(results, indent=2, default=str))
+        return
+
+    hdr = (f"{'city':14}{'span_d':>7}{'YES':>8}{'pvalid':>8}{'join%':>7}"
+           f"{'obs':>6}{'oDup%':>6}{'fc':>5}{'fcDup%':>7}{'res':>5}"
+           f"  oVT / fcHash / status")
+    print(hdr)
+    print("-" * len(hdr))
+    agg = {"yes": 0, "surv": 0, "res": 0, "ok": 0}
+    flags = {}
+    for r in results:
+        if r.get("status") in ("OPEN_ERROR",):
+            print(f"{r['city']:14}  OPEN_ERROR {r['issues']}")
+            continue
+        agg["yes"] += r["yes"]; agg["surv"] += r["survives_join"]
+        agg["res"] += r["res"]
+        flags[r["status"]] = flags.get(r["status"], 0) + 1
+        if r["status"] == "OK":
+            agg["ok"] += 1
+        print(f"{r['city']:14}{str(r['span_days']):>7}{r['yes']:>8}"
+              f"{r['price_valid']:>8}{r['join_pct']:>7}{r['obs']:>6}"
+              f"{str(r['obs_dup_pct']):>6}{r['fc']:>5}"
+              f"{str(r['fc_dup_pct']):>7}{r['res']:>5}"
+              f"  {r['obs_valid_time']} / {r['fc_hash']} / {r['status']}")
+
+    print("-" * len(hdr))
+    n = len(results)
+    print(f"cities={n}  YES_ticks={agg['yes']:,}  survive_join={agg['surv']:,} "
+          f"({100*agg['surv']/max(agg['yes'],1):.1f}%)  with_resolution="
+          f"{sum(1 for r in results if r['res']>0)}/{n}  OK={agg['ok']}/{n}")
+    print("status breakdown:", flags)
+
+    # DuckDB coverage (ingested vs collected) — pre-sync awareness
+    dd = duckdb_coverage(Path(args.duckdb_dir))
+    if dd:
+        ingested = [x for x in dd if "city" in x]
+        print(f"\nDuckDB store: {len(ingested)} city/ies ingested "
+              f"(of {n} local). Cities NOT yet in DuckDB are at risk if you "
+              f"overwrite their .db via sync BEFORE ingesting.")
+        for x in ingested[:8]:
+            print(f"  {x.get('city','?'):14} duck_ticks={x.get('duck_ticks','?')} "
+                  f"{x.get('duck_min','?')}->{x.get('duck_max','?')} "
+                  f"obs_valid={x.get('duck_obs_valid','?')}")
+    else:
+        print("\nDuckDB store: EMPTY (no pipeline/db/*.duckdb). Run "
+              "`python scripts/run_ingestion.py` BEFORE syncing/overwriting "
+              "data/raw, or the local-only dates exist only in data/raw.")
+
+    print("\nLegend: join% = YES ticks that reach features (bin_tokens+"
+          "market_info join). oDup%/fcDup% = stale consecutive duplicates. "
+          "oVT/fcHash = obs_valid_time / forecast_content_hash coverage "
+          "(ABSENT = pre-fix collector schema).")
+
+
+if __name__ == "__main__":
+    main()

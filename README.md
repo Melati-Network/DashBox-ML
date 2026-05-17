@@ -25,41 +25,50 @@ python scripts/run_backtest.py
 
 ## Operations — VPS Data Sync & Ingestion
 
-The collector runs on the VPS and appends to per-city SQLite DBs. The ML side
-consumes a **per-city DuckDB store** (`pipeline/db/*.duckdb`) which is the
-**accumulator**: ingestion is incremental + idempotent (dedup by PK,
-`MAX(timestamp)` delta). The raw `.db` file is only a transfer carrier.
+The collector runs on the VPS and appends to per-city SQLite DBs.
 
-> ⚠️ `scripts/sync_vps_db.py` **replaces** the local `data/raw/<city>.db`
-> file (it does NOT row-merge SQLite). If the VPS DBs don't contain your
-> older local-only dates, you must ingest the current local DBs into DuckDB
-> **before** syncing, then ingest again after. DuckDB keeps the old dates
-> even after the `.db` is overwritten.
+- **Local `data/raw/*.db` = append-only ARCHIVE / source of truth** —
+  full fidelity (incl. `bids_json`/`asks_json` for future slippage/depth).
+  Never overwritten, never pruned.
+- **`scripts/sync_vps_delta.py` = incremental delta-append sync.** Pulls
+  only rows above a per-(city,table) cursor
+  (`pipeline/registry/sync_cursor.json`), gzipped; merges + verifies +
+  advances the cursor only on success (idempotent retry; reset-detection).
+  Non-disruptive: reads a consistent WAL snapshot, never stops the
+  collector. Transfer size ∝ the weekly increment, not total history.
+- **DuckDB `pipeline/db/*.duckdb` = training accumulator** — `run_ingestion.py`
+  reads the archive incrementally + idempotently (dedup by PK,
+  `MAX(timestamp)` delta) and drops heavy JSON for training. DuckDB is
+  *derived*; the archive is what gets backed up.
+- **`scripts/prune_vps.py` = self-gating VPS disk control** — separate,
+  threshold-triggered, **dry-run by default**, never auto-runs after a
+  sync. Deletes only old `ticks` that are already archived (id ≤ cursor)
+  **and** in a 2nd backup; stops then always restarts the collector.
 
-**Safe sync workflow (combine e.g. local 13–15 + VPS 15–17 with zero loss):**
+```powershell
+# First time only — seed the archive (full pull) + create the cursor:
+python scripts\sync_vps_delta.py --dry-run        # sanity, no changes
+python scripts\sync_vps_delta.py
 
-```bash
-# 1. Ingest the CURRENT local .db (e.g. 13,14,15) into DuckDB FIRST
-python scripts/run_ingestion.py
-
-# 2. Sync from the VPS (local data/raw/*.db is overwritten with 15,16,17;
-#    a timestamped backup data/raw_backup_<ts> is made automatically)
-python scripts/sync_vps_db.py            # --dry-run to preview; --checkpoint recommended
-
-# 3. Ingest again — incremental: detects MAX(ts)=15, reads 16,17 from the
-#    new .db → DuckDB now holds the full union 13..17 (overlap 15 deduped)
-python scripts/run_ingestion.py
-
-# then continue the per-city pipeline:
-python scripts/run_city_features.py
-python scripts/run_city_labels.py
-python scripts/train_cities.py
+# Steady state (weekly): delta pull → GATE → ingest → pipeline
+python scripts\sync_vps_delta.py
+python scripts\analyze_ingestion.py               # ★ GATE (must pass)
+python scripts\run_ingestion.py
+python scripts\run_city_features.py
+python scripts\run_city_labels.py
+python scripts\train_cities.py
 ```
 
-Sync config (no secrets in git): `cp scripts/sync_vps_db.env.example scripts/.env`
-then fill `VPS_SSH`, `VPS_DB_DIR`, etc. `scripts/.env` is gitignored; the
-script supports SSH key or username/password (env or hidden prompt — never
-hardcoded). See the script header for all flags (`--consistent`, `--mirror`, …).
+Config (no secrets in git): `copy scripts\sync_vps_db.env.example scripts\.env`
+then fill `VPS_SSH`, `VPS_DB_DIR`, … `scripts/.env` is gitignored; SSH key
+**or** username/password (env or hidden prompt — never hardcoded). Both
+sync and prune share this file. Each tool has `--selftest` / `--dry-run`
+and a documented header.
+
+> 📅 **Weekly routine** (delta sync + GATE + DuckDB ingest + verified
+> backup + self-gating VPS prune so the collector always has free disk and
+> the full history stays safe locally) — the complete unambiguous runbook
+> is **[`docs/WEEKLY_MAINTENANCE.md`](docs/WEEKLY_MAINTENANCE.md)**.
 
 ## Modules
 
@@ -110,7 +119,7 @@ hardcoded). See the script header for all flags (`--consistent`, `--mirror`, …
 
 Version-controlled (canonical reference): `docs/Edge_Extraction_Engine_Technical_Documentation_v1.2.md`,
 `docs/ARCHITECTURE_v*.md`, `docs/ROLE_*.md`, `docs/WEEKLY_REPORT_TEMPLATE.md`,
-`README.md`, `WORKLOG.md`.
+[`docs/WEEKLY_MAINTENANCE.md`](docs/WEEKLY_MAINTENANCE.md), `README.md`, `WORKLOG.md`.
 
 Operational/ephemeral docs (audit reports, fix plans, work reports, strategy
 notes) are kept **locally only** under `docs/archive/` (gitignored) — they are

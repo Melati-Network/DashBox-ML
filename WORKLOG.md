@@ -333,6 +333,74 @@ fixes landed, or flag the data regime.
 
 ---
 
+## 2026-05-17: Delta-append sync + self-gating VPS prune + runbook
+
+**By:** AI Auditor/Dev (Claude Opus 4.7). No git commit/push performed
+(working tree only; user commits when ready). Supersedes the whole-file
+sync approach as the recommended weekly path.
+
+### Why
+Whole-file `sync_vps_db.py` re-downloads every `*.db` in full each week →
+transfer grows forever with history, and it overwrites local raw (needs an
+ingest-first dance). User confirmed they WILL build slippage/depth features
+(EEE §10) → the local archive must keep `bids_json`/`asks_json` at full
+fidelity. New design: local `data/raw/*.db` is the **append-only archive /
+source of truth**; transfer only the weekly increment.
+
+### Added
+- `scripts/sync_vps_delta.py` — incremental delta-append sync. Per
+  (city,table) cursor in `pipeline/registry/sync_cursor.json` (highest VPS
+  rowid verified into the archive). Remote stdlib export over SSH stdin
+  reads live SQLite **read-only** (consistent WAL — collector NOT stopped),
+  exports id-range deltas + full small tables, gzips per city. Local merge:
+  ATTACH + schema-align (ALTER add missing cols) + `INSERT OR IGNORE`
+  (big append-only) / `INSERT OR REPLACE` (small mutable) by column
+  intersection, in one transaction. **Verify** local `MAX(id)` ≥ reported
+  and exact `(prev,new]` count == manifest before the cursor may advance;
+  failure freezes the cursor → safe idempotent retry. RESET-detection
+  (VPS `MAX(id)` < cursor → refuse, freeze, warn). Seed = whole-DB copy.
+  `--dry-run`, `--selftest` (offline data-safety proof — **PASS**).
+- `scripts/prune_vps.py` — self-gating VPS disk control. **Dry-run by
+  default**, threshold-triggered (`PRUNE_MIN_USAGE`, def 70%), never
+  auto-after-sync. Per-city gates (all must pass else refuse): cursor
+  present; VPS `MAX(id)` ≥ cursor (no reset); local archive covers cursor;
+  independent `BACKUP_DB_DIR` copy covers cursor. Prunes only
+  `ticks WHERE id ≤ cursor AND timestamp < now-retain` (def 14d), VACUUM
+  per city (incremental free). `--apply` stops then ALWAYS restarts the
+  collector; never touches cursor/archive. Reuses sync auth/cursor
+  primitives (DRY). `--selftest` (offline gate-logic proof — **PASS**).
+- `scripts/sync_vps_db.env.example` — added prune config block
+  (`VPS_COMPOSE_DIR`, `BACKUP_DB_DIR`, `PRUNE_RETAIN_DAYS`,
+  `PRUNE_MIN_USAGE`). Same `scripts/.env` (gitignored) for both tools.
+
+### Changed
+- `docs/WEEKLY_MAINTENANCE.md` — full rewrite for the delta-append model:
+  mental model, one-time seed, weekly steps (delta sync → ★GATE →
+  DuckDB ingest → verified 2nd backup → self-gating prune dry-run/apply),
+  retention table, reset/failure handling, hard DO-NOT list, disaster
+  recovery (archive **and** cursor restored together from the same
+  snapshot). Unambiguous, command-by-command.
+- `README.md` — "Operations" section rewritten for archive-as-source-of-
+  truth + delta sync + self-gating prune; whole-file dance removed.
+
+### Verification (empirical, offline)
+- `python -m py_compile` both scripts → OK.
+- `sync_vps_delta.py --selftest` → **PASS** (seed, delta append,
+  small-table REPLACE backfill, idempotent re-merge no-dup, count-mismatch
+  raises).
+- `prune_vps.py --selftest` → **PASS** (archive-covers-cursor,
+  short-archive refuse, reset detect, retain-cutoff ordering, backup gate).
+- `--help` both OK; cross-script import (`prune_vps` ← `sync_vps_delta`)
+  resolves. SSH paths require the live VPS — not auto-tested by design;
+  `--dry-run` is the safe first invocation.
+
+### Collector impact
+None. Collector repo/code untouched; sync is read-only and non-disruptive;
+only an explicitly-approved prune stops/restarts the container (then
+verifies it is back Up).
+
+---
+
 ## Next: Model Validation on 30-Day Data
 
 - P1.4: Full pipeline run on 30 days (all 51 cities)

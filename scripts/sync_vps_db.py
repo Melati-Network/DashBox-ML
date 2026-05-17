@@ -211,7 +211,8 @@ def main() -> None:
 
             suffixes = (".db", ".db-wal", ".db-shm")
             remote_files = sorted(
-                a for a in entries if a.filename.endswith(suffixes)
+                (a for a in entries if a.filename.endswith(suffixes)),
+                key=lambda a: a.filename,
             )
             if not remote_files:
                 die(f"No *.db files found in {src_dir}")
