@@ -377,6 +377,58 @@ config-driven and documented; thresholds revisited post-D6/D11.
 Cross-refs: corrects **D2**; depends on **D11** (slippage), informs
 **D13.3** (maker lever), gated by **D6**.
 
+## D15 — Clean per-market resolution-joined dataset + dead-quote filter 🔴
+
+**Prerequisite for measuring ANY NO / impossible-bin / resolution-timing
+strategy or backtest.** Discovered 2026-05-17 while probing the
+"buy NO cheap → resolves 1.0" thesis: a naive query cannot measure it.
+
+### Evidence (from raw `data/raw/nyc.db`, `hong-kong.db`)
+1. **Bin numbers are reused across markets.** Each `(city, target_date)`
+   has TWO markets — `HIGH` and `LOW` (`resolutions.market_type`) — and
+   bin integers repeat across HIGH/LOW and across dates. Grouping ticks
+   by `bin` alone mixes several markets. Correct key = the market
+   identity from `bin_tokens.condition_id` (per `market_type,
+   target_date`), joined to `resolutions` / `midday_resolutions`.
+2. **Dead placeholder quotes.** After a token resolves or stops trading
+   the collector keeps emitting a dead book `best_bid≈0.001 /
+   best_ask≈0.999`. These pollute "last price" / returns (observed:
+   a non-winner NO showing last_bid 0.001; midday-eliminated bins
+   showing 0.001 after elimination). Must be filtered (and distinguished
+   from a genuine ~0/~1 terminal price near `resolved_at`).
+3. `midday_resolutions` (early-impossible, `outcome=0`) exists but is
+   sparse/uneven in 2 days (nyc 15 rows, hong-kong 0) — also a D6 issue,
+   and possibly a collector-coverage item to confirm (not assumed a bug).
+4. Probe B numbers ("15 bins ≤0.85, 7 → ≥0.90") were therefore
+   **contaminated and NOT used** as fact.
+
+### Why it matters
+The NO / impossible-bin / midday-timing edge (a core part of the user's
+strategy) cannot even be *measured*, let alone backtested, until there is
+a clean dataset that isolates one market and excludes dead quotes. Doing
+this wrong silently fabricates edge (same class of error as the leakage
+audit).
+
+### Implementation suggestion
+A read-only dataset builder (incremental, like ingestion) that, per
+`condition_id` (= one `market_type,target_date,city` market):
+- joins `ticks` → `bin_tokens` (YES and NO `token_id`) → `resolutions`
+  (`winning_bin`, `actual_temp_c`, `resolved_at`) and
+  `midday_resolutions` (`bin`, `outcome`, early `resolved_at`);
+- carries **both** YES and NO series (un-drop NO — see D12.4);
+- flags/excludes dead placeholder quotes (`bid≤~0.005 & ask≥~0.995`
+  with no real depth) and marks the genuine terminal price/time;
+- emits per (market, bin, side): entry-eligible price path, terminal
+  outcome (won/lost/impossible), and elimination timestamp (midday vs
+  final) so "buy NO at X → 1.0, time-to-resolve" is measurable.
+
+**Acceptance.** A documented, incremental, memory-bounded builder whose
+output lets a backtest measure NO/impossible/timing PnL per isolated
+market with dead quotes excluded; numbers reproducible. Cross-refs:
+unblocks **D12.4** (BUY_NO) measurement, feeds **D11** (book/slippage),
+needs the same care as the leakage audit; gated by **D6** for
+significance, and **D7** (taipei corrupt DB excluded).
+
 ---
 
 ## Done / implemented (kept for traceability)
