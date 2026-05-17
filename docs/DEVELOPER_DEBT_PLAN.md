@@ -93,7 +93,7 @@ streaming, never materialise all books/markets in RAM.
 
 | # | Item | Deliverable |
 |---|---|---|
-| 7 | **D15** | Read-only incremental per-`condition_id` dataset builder: join `ticks`→`bin_tokens`(YES+NO)→`resolutions`/`midday_resolutions`; carry **both** YES & NO; flag/exclude dead placeholder quotes (`bid≤~0.005 & ask≥~0.995`, no depth) vs genuine terminal price; emit per (market,bin,side) entry-eligible price path + terminal outcome + elimination ts. |
+| 7 | **D15** ✅ | `datasets/clean_markets.py` + `scripts/build_clean_markets.py`: read-only, per-city memory-bounded, incremental; YES+NO carried; case-normalised join; dead-quote flag; table-derived terminal_outcome. **DONE — 6/6 + CLI; unblocks D12.4, feeds D11.** |
 | 8 | **D11** | Order-book feature contract + memory-bounded extractor (depth@N, slippage for $Y, microprice, imbalance) streaming the archive; training never touches raw JSON; **plus** an explicit maker-fill model — trade-level data OR labelled microstructure assumption OR reported optimistic/pessimistic band (D11.5). Feeds D14 slippage + D3. |
 
 **Phase 2 exit:** D12.4 is *measurable*; slippage feeds `net_edge`;
@@ -147,7 +147,7 @@ real slippage; D1–D15 Acceptances closeable.
 | D14 (code) | 1 | no (tuning→4) | 🟢 done (cost_model; fusion≡backtest; 7/7 + regression) |
 | D4 | 1 | no | 🟢 done (feature_policy.py single source; 6/6 + regression) |
 | D5 | 1 | no | 🟢 done (inference corr guard recorded+suppressible; 3/3) |
-| D15 | 2 | no (signif→D6) | 🔴 |
+| D15 | 2 | no (signif→D6) | 🟢 done (clean_markets builder; 6/6 + CLI) |
 | D11 | 2 | no (signif→D6) | 🔴 |
 | D12.4 | 3 | no (signif→D6) | 🔴 |
 | D9 | 3 | partial | 🔴 |

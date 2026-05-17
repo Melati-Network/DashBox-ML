@@ -563,7 +563,32 @@ revisited post-D6/D11. **Blocked-by:** the edge/threshold unit must be
 fixed first (**D13.5**). Cross-refs: corrects **D2**; depends on **D11**
 (slippage), informs **D13.3/D13.5** (maker lever, unit), gated by **D6**.
 
-## D15 — Clean per-market resolution-joined dataset + dead-quote filter 🔴
+## D15 — Clean per-market resolution-joined dataset + dead-quote filter 🟢 (2026-05-18)
+
+**RESOLVED.** `dashbox_ml/datasets/clean_markets.py` +
+`scripts/build_clean_markets.py`: read-only, **per-city
+(memory-bounded — one city at a time, never all 51), incremental**
+(skips a city whose parquet is newer than its source DB). Joins
+`ticks → bin_tokens (YES & NO) → market_info → resolutions /
+midday_resolutions`, **carries BOTH YES and NO** (un-drops NO), and the
+two subtle correctness traps this debt warned about are handled with
+evidence: (a) `market_info.market_type` is lower-case vs
+`resolutions`/`midday` UPPER-case → joined on `.upper()` (a naive join
+silently JOIN-FAILs); (b) ~48 % dead placeholder quotes
+(`bid≤0.005 & ask≥0.995`, **measured 22,170/46,543 on nyc**) flagged
+`is_dead_quote` — the AND-rule catches the loser placeholder
+(bid→0/ask→1) but NOT the genuine winner terminal (bid≈ask≈1 w/ depth).
+`terminal_outcome` ∈ {won,lost,impossible,unresolved} is derived from
+the resolution TABLES (ground truth — never from price); unresolved
+markets are left `unresolved` (NOT fabricated). Output adds
+`terminal_kind` (final/midday/unresolved), `terminal_at`,
+`hours_to_terminal` (pre-entry only) so NO / impossible / midday-timing
+PnL is measurable per isolated `condition_id` market. Verified:
+`tests/test_d15_clean_markets.py` 6/6 + CLI (nyc 46,543 rows / 24,373
+live / 6 markets; hong-kong 49,538 / 23,430; incremental skip works);
+output `data/clean_markets/*.parquet` (gitignored, regenerable);
+reproducible. Purely additive (no existing code touched). **Unblocks
+D12.4 measurement, feeds D11.** Original analysis kept below.
 
 **Prerequisite for measuring ANY NO / impossible-bin / resolution-timing
 strategy or backtest.** Discovered 2026-05-17 while probing the
