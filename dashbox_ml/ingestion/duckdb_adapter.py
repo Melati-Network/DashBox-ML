@@ -258,17 +258,34 @@ class DuckDBIngestor:
         cols = ["city"] + [c for c in df.columns if c != "city"]
         df = df[cols]
 
-        # Parse timestamp columns
+        # Parse timestamp columns. format="ISO8601" handles MIXED precision
+        # (with/without seconds, with/without tz) — the collector writes
+        # obs_valid_time at minute precision sometimes ("2026-05-16T17:15")
+        # and full precision other times; without an explicit format pandas
+        # 2.x infers ONE format from the first row and then hard-fails on
+        # any row that differs, aborting the whole table for that city.
         if ts_col and ts_col in df.columns:
-            df[ts_col] = pd.to_datetime(df[ts_col], utc=True)
+            # Incremental-cursor column: ISO8601, but NO coerce — a genuine
+            # parse problem here must fail loudly, never silently corrupt
+            # the MAX(timestamp) delta cursor.
+            df[ts_col] = pd.to_datetime(df[ts_col], utc=True, format="ISO8601")
 
-        # Parse additional known timestamp columns (not used for incremental filter)
+        # Additional known timestamp columns (NOT used for the incremental
+        # filter). Here errors="coerce": one bad cell becomes NaT instead of
+        # dropping the entire table's delta for the city.
         extra_ts_cols = {
             "observations": ["obs_valid_time"],
         }
         for col in extra_ts_cols.get(table, []):
             if col in df.columns:
-                df[col] = pd.to_datetime(df[col], utc=True)
+                parsed = pd.to_datetime(
+                    df[col], utc=True, format="ISO8601", errors="coerce")
+                n_bad = int(parsed.isna().sum() - df[col].isna().sum())
+                if n_bad > 0:
+                    logger.warning(
+                        f"{self.city}/{table}.{col}: {n_bad} unparseable "
+                        f"value(s) coerced to NaT")
+                df[col] = parsed
 
         return df
 
