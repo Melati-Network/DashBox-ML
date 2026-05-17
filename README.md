@@ -66,10 +66,11 @@ metric only:
 
 | Symptom | Verdict |
 |---|---|
-| `train_auc ≈ 0.999` **and** `test_auc` also very high on **< ~80 days** of data | ❌ Not trusted — too little data and/or **group leakage** (the same `(city,target_date)` market in both train and test). Known **OPEN** issue (audit §7). |
-| Huge train↔test gap (e.g. train_rmse 0.09 vs test 0.65) | ⚠️ Overfit — expected on tiny spans; not deployable. |
+| `train_auc ≈ 0.999` (any model) | ⚠️ Normal GBDT memorisation by itself — **judge only by the group-disjoint test metric**, never train. |
+| Each model logs `Group split: K/N markets train / rest test (disjoint by ['city','target_date'])` | ✅ Group-disjoint split is active (default). If this line is **absent**, grouping is off → market leakage risk. |
+| Huge train↔test gap (e.g. m1 train_rmse 0.13 vs test 1.94; m7 test_auc ≈ 0.6) on **< ~80 days** | ⚠️ Honest but weak — too little data; not deployable, not a bug. |
 | Inference warns `no imputation value for winning_bin` / `actual_temp_c` | ❌ Column leak regressed — stop. |
-| Reasonable, *stable* test metric on **≥ ~80 days** with walk-forward CV active (`Walk-forward active: N fold(s)`, N≥2) | ✅ Candidate worth a backtest. |
+| Reasonable, *stable* test metric on **≥ ~80 days** with walk-forward CV active (`Walk-forward active: N fold(s)`, N≥2) **and** the Group split line present | ✅ Candidate worth a backtest. |
 
 Data span is logged as `Data span: N days`. Below ~14 days there is only a
 single time split (no CV) and **no metric is trustworthy** — collect more
@@ -83,10 +84,17 @@ model has passed Step 3 on a sufficient span.
 
 ### Known limitation (do not skip)
 
-`label_is_winning` / `label_is_impossible` are per-`(city,target_date)`
-market outcomes. Until the train/test split is **group-aware** (split by
-market, not by row timestamp) and run on ≥ ~80 days, m6/m7 AUCs are **not
-validated** — see audit §7. This is an open item, not a solved one.
+`label_is_winning` / `label_is_impossible` / `winning_bin` /
+`actual_temp_c` are per-`(city,target_date)` market outcomes. The
+train/test split is now **group-disjoint by default** (`training.group_split`,
+split by market not row timestamp + resolution-ordered) — this removed the
+proven leakage (m6 test AUC 0.94→0.73, m7 0.89→0.62 once markets are held
+out; audit §7, REMEDIATED). Two items remain **OPEN**: (1) trustworthy
+numbers still need ≥ ~80 days of data (1.7 d cannot validate anything);
+(2) *methodology* — predicting `is_winning`/`is_impossible` from the
+contract's own price is structurally circular for an edge engine; the EEE
+target should be return/mispricing vs price, a strategy decision not yet
+taken.
 
 ## Operations — VPS Data Sync & Ingestion
 
@@ -185,6 +193,11 @@ and a documented header.
 Version-controlled (canonical reference): `docs/Edge_Extraction_Engine_Technical_Documentation_v1.2.md`,
 `docs/ARCHITECTURE_v*.md`, `docs/ROLE_*.md`, `docs/WEEKLY_REPORT_TEMPLATE.md`,
 [`docs/WEEKLY_MAINTENANCE.md`](docs/WEEKLY_MAINTENANCE.md), `README.md`, `WORKLOG.md`.
+
+> 🧾 **Known deferred work / strategy gaps** (re-spine to return target,
+> EV/Kelly fusion, data-sufficiency, corrupt taipei, etc.) are tracked with
+> full rationale in **[`docs/DEVELOPER_DEBT.md`](docs/DEVELOPER_DEBT.md)** —
+> read it before trusting any model output.
 
 Operational/ephemeral docs (audit reports, fix plans, work reports, strategy
 notes) are kept **locally only** under `docs/archive/` (gitignored) — they are

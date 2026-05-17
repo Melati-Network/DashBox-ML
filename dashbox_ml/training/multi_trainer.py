@@ -61,12 +61,32 @@ class MultiTrainer:
 
         params = {k: v for k, v in model_cfg.items() if k not in ["model_name", "objective", "metric"]}
 
+        # Group-disjoint split (audit 2026-05-17 §7): markets
+        # (city|target_date) must not straddle train/test, else
+        # market-constant labels (is_winning/is_impossible/winning_bin/
+        # actual_temp) leak. Default ON.
+        group_split = self.training_config.get("group_split", True)
+        group_cols = self.training_config.get(
+            "group_split_cols", ["city", "target_date"])
+
+        # #1 Price-feature firewall: outcome / model_prob models must not
+        # see the contract's own price (circular edge — EEE doc 785-797;
+        # docs/DEVELOPER_DEBT.md D4). Return/microstructure/behavioural
+        # models (m3,m4,m5,m8) legitimately may use price.
+        pe_models = self.training_config.get(
+            "price_exogenous_models",
+            ["m1_temp_regression", "m2_winning_bin",
+             "m6_is_winning", "m7_is_impossible"])
+
         return Trainer(
             model_name=model_name,
             target_col=target_col,
             model_type=model_type,
             params=params,
             seed=self.training_config.get("seed", 42),
+            group_cols=(group_cols if group_split else None),
+            price_exogenous=(model_key in pe_models),
+            market_corr_warn=self.training_config.get("market_corr_warn", 0.90),
         )
 
     def train_all(self, df: pd.DataFrame) -> List[Dict]:

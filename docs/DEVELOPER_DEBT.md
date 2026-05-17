@@ -1,0 +1,135 @@
+# Developer Debt — DashBox-ML
+
+Tracked backlog of **known, deliberately deferred** work. Each item is a
+real defect or strategy gap with evidence, not a nice-to-have. Nothing
+here is "done"; do not treat affected outputs as trustworthy until the
+item is closed. Cross-refs: `docs/Edge_Extraction_Engine_Technical_Documentation_v1.2.md`
+(EEE doc, line refs below) and `docs/archive/AUDIT_LABEL_LEAKAGE_2026-05-17.md`
+(audit §7/§8).
+
+Status legend: 🔴 not started · 🟡 partially mitigated · 🟢 done (move out).
+
+---
+
+## D1 — Re-spine the model zoo to return / mispricing 🔴
+
+**What.** The de-facto signal spine is outcome/temperature classifiers
+(m1 temp, m2 winning_bin, m6 is_winning, m7 is_impossible). The EEE doc
+explicitly states this is **NOT a weather-forecasting system** but a
+financial edge engine whose labels must be **realized returns after
+spread** (EEE doc lines 40, 56, 603, 882, 889–891) and whose decision is
+`gross_edge = model_prob − market_prob` then net of cost (788–797).
+
+**Why it matters.** Predicting the resolved outcome is not the product;
+predicting *mispricing/return vs the price* is. Outcome models also
+inherit the per-market-constant-label group-leak risk (audit §7).
+
+**Acceptance.** Realized-return-after-spread target (m3) + `prob_positive`
++ `regime` become the spine; `gross_edge = model_prob − market_prob`
+computed explicitly; m6/m7/m2 demoted to auxiliary or reframed. Group-
+disjoint eval (already implemented) + ≥~80 days data.
+
+## D2 — Replace heuristic multiplicative fusion with EV / net_edge / Kelly 🔴
+
+**What.** `fusion.py` builds `fusion_score` by multiplying ad-hoc
+`(1 + m6_prob·w)`, `(1 + m2_match·w)`, … and treats spread/depth as a
+binary *filter*. The EEE doc requires
+`net_edge = gross_edge − spread_cost − gas − slippage` (lines 794, 882,
+977) and Kelly sizing `b = edge/(1−prob_win)` (985), i.e. an EV
+quantity comparable to the doc's 12 %/20 % thresholds.
+
+**Why it matters.** The current score has no EV interpretation; marginal
+trades whose edge < cost can still pass (`fusion_score>0` and
+`spread<15 %`). Cost is gated, not subtracted from expected value.
+
+**Acceptance.** Decision driven by `net_edge` (cost subtracted) and
+calibrated `prob_win`, sized by Kelly, vs the doc thresholds.
+
+## D3 — Backtest on realized-return-after-spread, m3-centric 🔴
+
+**What.** Backtest must use **realized return after spread**
+(`entry=best_ask`, `exit=best_bid`), per EEE doc 882/889–891 — not
+mid-price returns and not is_winning. Confirm the backtest path consumes
+the return label and the re-spined decision (depends on D1/D2).
+
+**Acceptance.** Backtest PnL computed from realized-return-after-spread on
+group-disjoint, ≥~80-day data; documented.
+
+## D4 — Single source-of-truth price-feature taxonomy 🟡
+
+**What.** Implemented #1 hardcodes a `PRICE_FEATURE_COLS` set in
+`trainer.py` and a per-model `price_exogenous` flag. This should become a
+documented feature-group contract (which model class may consume which
+group: outcome/model_prob vs return/microstructure/behavioral), enforced
+in one place, ideally dropped at the feature stage.
+
+**Why.** Hardcoded substring/exact lists have repeatedly under/over-matched
+(see the `winning_bin`/`actual_temp_c` audit). A single typed contract
+prevents the recurring "price used in two places" bug family.
+
+**Acceptance.** One declarative feature-group registry; models declare the
+groups they may use; CI/test asserts no out-of-policy column reaches a
+model. (Partially mitigated by #1 + #3 below.)
+
+## D5 — model_prob ↔ market_prob guard at the fusion/inference layer 🟡
+
+**What.** Implemented #3 adds a `test_model_vs_market_corr` guard for
+**binary** models in training. The same circularity check must also cover
+the **regression→`norm.cdf(z)`→model_prob** path that `fusion.py`
+actually uses for M1, and run at inference/decision time, not only in
+training.
+
+**Acceptance.** Fusion logs/records corr(`m1_model_prob`, `market_prob`)
+on the live decision set; high corr → flag/suppress signal.
+
+## D6 — Data sufficiency: ≥ ~80 days before any metric is trusted 🔴
+
+**What.** All current numbers are on ~1.7 days → single split, no real
+walk-forward, no calendar/seasonal coverage. Group-disjoint eval is
+implemented but cannot validate anything on 1.7 d.
+
+**Acceptance.** Re-run + re-audit on ≥ ~80 days with walk-forward over
+market groups (audit §7 open item 1). Until then, m1/m2/m6/m7 are **not
+validated**.
+
+## D7 — Corrupt `taipei.db` (1/51 cities silently dropped) 🔴
+
+**What.** `taipei`: `database disk image is malformed` in both aligner and
+ingestion. The synced/archived `data/raw/taipei.db` is corrupt.
+
+**Acceptance.** Re-pull taipei from the VPS (or repair via
+`.recover`); confirm aligner + ingestion succeed; document in
+`WEEKLY_MAINTENANCE.md` how to detect/repair a corrupt city DB.
+
+## D8 — Stale-model / registry hardening 🔴
+
+**What.** A failed training run leaves the previous `models/baseline_v1/*`
+and `registry.json` in place; inference then silently runs **stale**
+models (this exact trap produced misleading backtest numbers on
+2026-05-17). No pre-train backup/versioning exists.
+
+**Acceptance.** Pre-train atomic snapshot + retention; inference refuses
+or loudly warns if a model artifact is older than its data / registry is
+inconsistent.
+
+## D9 — m2 `winning_bin` framing is weak 🔴
+
+**What.** 39-class classification; under the correct group-disjoint split
+it is near-chance on 1.7 d and structurally redundant with the
+distributional view. Revisit as part of D1 (likely subsumed by a
+distribution/return formulation), not maintained as a standalone target.
+
+---
+
+## Done / implemented (kept for traceability)
+
+- ✅ Training crash fixes (`itertools.chain`, multiclass `log_loss`).
+- ✅ Column label-leak guard (`LEAK_COLS` exact-name + tripwire) — audit §1–§6.
+- ✅ Group-disjoint purged split (`training.group_split`) — audit §8.
+- ✅ #1 Price-feature firewall (`price_exogenous` per outcome model).
+- ✅ #3 Binary model ↔ market-price correlation guard
+  (`test_model_vs_market_corr` + warn threshold).
+- ✅ Ingestion mixed-ISO8601 `obs_valid_time` parse fix.
+
+*Owner: ML/dev. Reviewed when training behaviour or strategy changes.
+Linked from README.*

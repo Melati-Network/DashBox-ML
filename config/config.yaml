@@ -208,6 +208,28 @@ training:
   # Random seed
   seed: 42
 
+  # Group-disjoint split (audit 2026-05-17 §7). Markets (city|target_date)
+  # must never straddle train/test: is_winning/is_impossible/winning_bin/
+  # actual_temp are constant within a market, so a bare timestamp split
+  # leaks the answer. Keep true unless you know the label is per-row.
+  group_split: true
+  group_split_cols: ["city", "target_date"]
+
+  # #1 Price-feature firewall (EEE doc 785-797; DEVELOPER_DEBT.md D4).
+  # These models form `model_prob` / predict the outcome → must NOT ingest
+  # the contract's own price (circular edge). Return/microstructure models
+  # (m3,m4,m5,m8) are intentionally absent (price is a valid input there).
+  price_exogenous_models:
+    - m1_temp_regression
+    - m2_winning_bin
+    - m6_is_winning
+    - m7_is_impossible
+
+  # #3 Guard: if a binary model's test prediction correlates with the
+  # market price above this, it is just tracking the price (no edge) →
+  # logged + recorded in metrics (DEVELOPER_DEBT.md D5).
+  market_corr_warn: 0.90
+
 inference:
   output_name: "decisions_v1.parquet"
   

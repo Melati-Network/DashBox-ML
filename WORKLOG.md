@@ -450,6 +450,85 @@ Audit doc: `docs/archive/AUDIT_LABEL_LEAKAGE_2026-05-17.md`.
 
 ---
 
+## 2026-05-17: Remediation #1 — group-disjoint split (leakage §7)
+
+**By:** AI Developer (Claude Opus 4.7), after the audit. No git
+commit/push yet (working tree only).
+
+### Change
+`Trainer` gains `group_cols` (default `["city","target_date"]`, config
+`training.group_split` / `group_split_cols`, default ON). `time_split`,
+`walk_forward_splits` and the final-retrain holdout are now
+GROUP-DISJOINT: whole markets go to exactly one side, ordered by
+resolution (`target_date`) so train resolves before test → no shared
+market, no future leakage. Backward compatible: missing/disabled group
+cols fall back to the legacy timestamp split with a loud warning.
+Also made the multiclass `LabelEncoder` fit once on the full label space
+(schema, not per-row outcome → not leakage) so a group-disjoint fold
+cannot raise "previously unseen labels" (this had broken m2). `num_class`
+now derives from that fixed space.
+
+Files: `dashbox_ml/training/trainer.py` (group split + helpers +
+encoder), `dashbox_ml/training/multi_trainer.py` (config wiring),
+`config/config.yaml` (`group_split` defaults), `README.md` (training
+tutorial metric table + limitation), `docs/archive/
+AUDIT_LABEL_LEAKAGE_2026-05-17.md` §8 (gitignored).
+
+### Verification (empirical)
+- Real `time_split`: train/test market OVERLAP = **0**; 0 leak columns.
+- Synthetic 200-day WF, real params (60/7/14, max_folds 12): **10 folds,
+  0 group violations**.
+- Full retrain (1.7 d): **7/7** (m2 fixed). Honest vs old leaky:
+  m6 AUC 0.94→**0.73**, m7 0.89→**0.62**; m4/m5/m8 unchanged
+  (return-based, not leak victims); m1 RMSE 0.64→1.94; m2 acc 0.29.
+  Inflation removed — diagnosis confirmed.
+
+### Still OPEN (not split leakage; documented, not silently passed)
+1. Need ≥ ~80 days of data for trustworthy numbers (1.7 d validates
+   nothing). m6/m7 NOT validated until then.
+2. Methodology: predicting is_winning/is_impossible from the contract's
+   own price is circular for an edge engine — prefer return/mispricing
+   targets. Strategy decision, awaiting user.
+
+---
+
+## 2026-05-17: Price-feature firewall (#1) + market-corr guard (#3)
+
+**By:** AI Dev (Claude Opus 4.7). No git commit yet.
+
+### Change
+- `trainer.py`: `PRICE_FEATURE_COLS` (20 contract-price / microstructure
+  cols) + `price_exogenous` param → outcome/model_prob models
+  (m1,m2,m6,m7) cannot ingest the contract's own price (circular edge,
+  EEE doc 785-797). Return/microstructure models (m3,m4,m5,m8) keep
+  price (valid input). Tripwire + log.
+- `trainer.py`: #3 guard — for binary models, record
+  `test_model_vs_market_corr` (|corr(test pred, mid_price)|) in metrics;
+  warn if ≥ `training.market_corr_warn` (0.90). Reads price from raw
+  test_df (still present though firewalled from features).
+- `multi_trainer.py` + `config.yaml`: wiring + defaults.
+- `docs/DEVELOPER_DEBT.md` NEW (D1–D9, full rationale) + linked from
+  README. Deferred: re-spine to return target, EV/Kelly fusion,
+  realized-return backtest, data sufficiency, taipei, stale-registry.
+
+### Verification (empirical, latest synced data ~2.0–2.2 d, 7/7 trained)
+- Firewall: m1/m2/m6/m7 73→**58 feats, 0 price**; m4 keeps 73 (incl 15
+  price) — correct.
+- Guard recorded: m4 corr **−0.016**, m6 **+0.133**, m7 **−0.067**
+  (all ≪ 0.90 → no warn → models no longer track price; firewall works).
+- **m6_is_winning test AUC: 0.94 (leaky) → 0.73 (group-disjoint) →
+  0.51 (group-disjoint + price-firewall) ≈ RANDOM.** The earlier
+  "edge" was leakage + price-mirroring, not weather skill.
+- m2 test_acc 0.18 (broken, see D9). m5/m8 high acc = majority class.
+- m4_prob_positive: test AUC 0.89 with price-corr ≈ 0 — the only
+  non-trivial, non-price signal (return spine; supports D1). NOT
+  validated (2 d, single split).
+- Inference **0 signals → backtest 0 trades**: system now honest — no
+  fake edge → no signal (vs the earlier leak-driven 10,772). Correct.
+- All gated on D6: ≥ ~80 days before any number is trusted.
+
+---
+
 ## Next: Model Validation on 30-Day Data
 
 - P1.4: Full pipeline run on 30 days (all 51 cities)
