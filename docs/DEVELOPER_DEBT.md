@@ -252,7 +252,30 @@ summary. Then "is the codebase healthy?" = run pytest in seconds, anytime,
 while real data accrues. Results from rescaled data are PLUMBING ONLY —
 never quote as performance.
 
-## D11 — Full L2 order-book (`bids_json`/`asks_json`) memory/usage plan 🔴
+## D11 — Full L2 order-book (`bids_json`/`asks_json`) memory/usage plan 🟢 (2026-05-18)
+
+**RESOLVED.** `dashbox_ml/datasets/orderbook_features.py` +
+`scripts/build_orderbook_features.py`. The documented **order-book
+feature contract** is implemented: raw `bids_json`/`asks_json` stay
+ONLY in the archive and NEVER leave the extractor (asserted in code +
+test — output has 18 scalar columns, no JSON); a **memory-bounded
+incremental extractor** streams ticks row-by-row (one book parsed →
+reduced → discarded; peak memory = one book + bounded scalar
+accumulator) and emits `microprice`, **realized slippage for a $Y order
+walked through the real book** (`slip_buy_$100`/`slip_sell_$100`,
++`*_filled_frac` for partial books), `depth_bid/ask_N`, `imbalance_N`,
+`size_to_move_Xbps`. `slippage_for_notional()` is the function the
+cost-aware net_edge/Kelly path will consume — wiring it into live
+`net_edge` is deliberately the **D14 #5 / post-D6 calibration** step
+(not fabricated now). **D11.5 maker-fill band:** `maker_fill_band()`
+returns an explicit **optimistic / pessimistic** pair, labelled an
+ASSUMPTION (snapshots only, no trade tape → a fill is unprovable);
+callers MUST report the band, never a single number — the only rigorous
+fix remains collecting trade-level data going forward. Verified:
+`tests/test_d11_orderbook_features.py` 6/6 + CLI (nyc 46,543 rows × 18
+scalar cols; `slip_buy_$100` mean 0.067 pt; incremental skip;
+`data/orderbook_features/*.parquet` gitignored; reproducible). Purely
+additive. Original analysis + suggested usage kept below.
 
 **What.** The collector stores the full Level-2 book per tick
 (`bids_json`/`asks_json`). The local append-only archive keeps them at

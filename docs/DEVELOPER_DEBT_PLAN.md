@@ -94,7 +94,7 @@ streaming, never materialise all books/markets in RAM.
 | # | Item | Deliverable |
 |---|---|---|
 | 7 | **D15** ✅ | `datasets/clean_markets.py` + `scripts/build_clean_markets.py`: read-only, per-city memory-bounded, incremental; YES+NO carried; case-normalised join; dead-quote flag; table-derived terminal_outcome. **DONE — 6/6 + CLI; unblocks D12.4, feeds D11.** |
-| 8 | **D11** | Order-book feature contract + memory-bounded extractor (depth@N, slippage for $Y, microprice, imbalance) streaming the archive; training never touches raw JSON; **plus** an explicit maker-fill model — trade-level data OR labelled microstructure assumption OR reported optimistic/pessimistic band (D11.5). Feeds D14 slippage + D3. |
+| 8 | **D11** ✅ | `datasets/orderbook_features.py` + `scripts/build_orderbook_features.py`: contract enforced (no raw JSON out), memory-bounded streaming extractor (microprice, $Y slippage walked, depth@N, imbalance, size-to-move); `maker_fill_band()` = explicit optimistic/pessimistic ASSUMPTION (D11.5). **DONE — 6/6 + CLI.** Live-net_edge wiring = D14#5/Phase 4. |
 
 **Phase 2 exit:** D12.4 is *measurable*; slippage feeds `net_edge`;
 maker-fill PnL only ever reported with its fill-risk band.
@@ -148,7 +148,7 @@ real slippage; D1–D15 Acceptances closeable.
 | D4 | 1 | no | 🟢 done (feature_policy.py single source; 6/6 + regression) |
 | D5 | 1 | no | 🟢 done (inference corr guard recorded+suppressible; 3/3) |
 | D15 | 2 | no (signif→D6) | 🟢 done (clean_markets builder; 6/6 + CLI) |
-| D11 | 2 | no (signif→D6) | 🔴 |
+| D11 | 2 | no (signif→D6) | 🟢 done (extractor + D11.5 fill band; 6/6 + CLI) |
 | D12.4 | 3 | no (signif→D6) | 🔴 |
 | D9 | 3 | partial | 🔴 |
 | D3 | 3 | no (signif→D6) | 🔴 |
