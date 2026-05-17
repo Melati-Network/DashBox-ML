@@ -264,6 +264,14 @@ inference:
   # reinterpreted as a RETURN, per §11.1 note) so the return-space gate
   # can RUN — it is NOT validated; do not quote it as a calibrated bar.
   min_net_return: 0.12        # D13.5 gate (PLACEHOLDER — NOT calibrated)
+
+  # D5: inference-side circularity guard. corr(model_prob, market_prob)
+  # is computed + recorded (signal_breakdown.json) on every decision run;
+  # |corr| >= market_corr_warn → loud warning. suppress_on_market_corr
+  # additionally forces all signals to NO_TRADE that run (default false:
+  # flag/record only — drastic suppression is opt-in).
+  market_corr_warn: 0.90
+  suppress_on_market_corr: false
   #
   # EEE §9.1/§11.1 decision thresholds (D1+D2 net-edge / Kelly engine)
   # min_net_edge below is the legacy PRICE-POINT value still read by

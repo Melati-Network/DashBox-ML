@@ -114,7 +114,20 @@ prevents the recurring "price used in two places" bug family.
 groups they may use; CI/test asserts no out-of-policy column reaches a
 model. (Partially mitigated by #1 + #3 below.)
 
-## D5 — model_prob ↔ market_prob guard at the fusion/inference layer 🟡
+## D5 — model_prob ↔ market_prob guard at the fusion/inference layer 🟢 (2026-05-18)
+
+**RESOLVED.** `fusion.py` now computes `corr(model_prob, market_prob)`
+on the **live decision set** (the m1 regression→`norm.cdf`→`model_prob`
+path the training binary #3 guard cannot see), records it in the signal
+breakdown (`model_vs_market_corr`, `market_corr_warn`,
+`market_corr_suppressed` → persisted to `signal_breakdown.json`), and
+loud-warns when `|corr| ≥ inference.market_corr_warn` (default 0.90).
+Opt-in `inference.suppress_on_market_corr` (default false) forces all
+signals NO_TRADE that run when circular. Flag/record by default
+(non-destructive); suppression is explicit. Verified
+`tests/test_d5_inference_corr_guard.py` 3/3 (high-corr recorded+warned,
+suppression when enabled, low-corr not flagged) + full Phase-1
+regression — **52 passed, 0 skip**. Original analysis kept below.
 
 **What.** Implemented #3 adds a `test_model_vs_market_corr` guard for
 **binary** models in training. The same circularity check must also cover

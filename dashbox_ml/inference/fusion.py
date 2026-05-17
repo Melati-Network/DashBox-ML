@@ -64,6 +64,12 @@ class FusionEngine:
         # (the EEE doc's 12% reinterpreted as a return) — NOT calibrated;
         # real value deferred to D14#5 / post-D6 (DEVELOPER_DEBT D13.5).
         self.min_net_return = float(inf.get("min_net_return", 0.12))
+        # D5: inference-side circularity guard (covers the
+        # regression→norm.cdf→model_prob path the training binary guard
+        # cannot see). flag+record by default; opt-in hard suppression.
+        self.market_corr_warn = float(inf.get("market_corr_warn", 0.90))
+        self.suppress_on_market_corr = bool(
+            inf.get("suppress_on_market_corr", False))
         self.kelly_fraction = float(inf.get("kelly_fraction", 0.25))      # §11.2
         self.kelly_cap = float(inf.get("kelly_cap", 0.10))
         self.bankroll_usd = float(inf.get("bankroll_usd", 1000.0))
@@ -187,6 +193,34 @@ class FusionEngine:
                                                        upper=self.kelly_cap)
         kelly_ok = kelly > 0                                          # §11.2 kelly<=0 → no trade
         tradeable = tradeable & kelly_ok
+
+        # D5: circularity guard at INFERENCE — does the live model_prob
+        # (m1 regression → norm.cdf) just track the market price? If so
+        # there is no independent edge (EEE doc 785-797). The training
+        # #3 guard only covers BINARY models; this covers the m1 path
+        # fusion actually uses, on the live decision set.
+        _mp = pd.to_numeric(df["model_prob"], errors="coerce")
+        _mk = pd.to_numeric(df["market_prob"], errors="coerce")
+        _m = _mp.notna() & _mk.notna()
+        corr = (float(_mp[_m].corr(_mk[_m]))
+                if int(_m.sum()) >= 3 else float("nan"))
+        bd["model_vs_market_corr"] = corr
+        bd["market_corr_warn"] = self.market_corr_warn
+        _hot = (not np.isnan(corr)) and abs(corr) >= self.market_corr_warn
+        if _hot:
+            logger.warning(
+                f"D5: |corr(model_prob, market_prob)| = {corr:.3f} >= "
+                f"{self.market_corr_warn} on the live decision set — "
+                f"model_prob largely TRACKS THE PRICE, little independent "
+                f"edge (DEVELOPER_DEBT.md D5).")
+            if self.suppress_on_market_corr:
+                logger.warning(
+                    "D5: suppress_on_market_corr=true → all signals "
+                    "forced NO_TRADE this run.")
+                tradeable = pd.Series(False, index=df.index)
+        bd["market_corr_suppressed"] = bool(
+            _hot and self.suppress_on_market_corr)
+
         df["size_usd"] = np.where(tradeable,
                                   size_frac * self.bankroll_usd, 0.0)
 
@@ -239,6 +273,9 @@ class FusionEngine:
             f"  Kelly <= 0 (no edge):        {bd['fail_kelly_nonpositive']:,}",
             f"  >>> Final BUY_YES:           {bd['final_buy_yes']:,}",
             f"      Final NO_TRADE:          {bd['final_no_trade']:,}",
+            f"  D5 corr(model_prob,market): {bd.get('model_vs_market_corr')} "
+            f"(warn>={bd.get('market_corr_warn')}, "
+            f"suppressed={bd.get('market_corr_suppressed')})",
         ]:
             logger.info(line)
 
