@@ -272,6 +272,79 @@ group-disjoint holdout); (b) prototype the basket/distribution layer
 (point 3) on top of D2's `net_edge`; (c) decide the forecast-window
 knob (point 1). Until then this item only *preserves intent*.
 
+## D14 — Correct per-trade cost model: gas≈0, category taker fee, maker/taker 🔴
+
+D2 implemented a cost-aware `net_edge` but with **two wrong assumptions**
+(verified against official Polymarket docs, 2026-05-17). This makes the
+edge filter simultaneously too harsh (gas) and too loose (no fee),
+i.e. the most important number in the whole engine is mis-specified.
+
+### Evidence (official Polymarket documentation)
+
+1. **Gas is sponsored for proxy / Magic-Link (email) wallets.** The
+   Relayer "submits it onchain and pays the gas fee"; sponsorship covers
+   wallet deployment, ERC-20 approvals, CTF split/merge/redeem,
+   transfers, **and order placement**. Users hold only USDC, no MATIC.
+   → **per-trade gas ≈ 0** for the email/proxy flow this project uses.
+   Source: docs.polymarket.com/developers/builders/relayer-client ;
+   docs.polymarket.com/developers/proxy-wallet
+2. **Trading fee is taker-only, category-dependent; makers pay 0 and
+   earn a rebate.** Formula: `fee = shares · feeRate · p · (1−p)`.
+   As a fraction of capital deployed (cost = `p`/share), the effective
+   taker fee ≈ **`feeRate · (1 − p)`**. Rates:
+
+   | Category | taker feeRate | maker rebate |
+   |---|---|---|
+   | **Weather** (our temperature markets) | **0.05** | 25% |
+   | Crypto | 0.07 | 20% |
+   | Sports | 0.03 | 25% |
+   | Finance/Politics/Tech | 0.04 | 25% |
+   | Geopolitics | 0 | — |
+
+   For Weather at the cheap bins we trade (p≈0.10–0.20): taker ≈
+   **4–4.5 % of capital PER SIDE**; maker = **0 + 25 % rebate**.
+   Source: docs.polymarket.com/trading/fees ;
+   help.polymarket.com/en/articles/13364478-trading-fees
+
+### Current code is wrong both ways
+`fusion.py` `net_edge = gross_edge − spread − gas(0.01) − slippage`:
+- subtracts a flat **1 % gas that is actually ~0** (over-penalised), and
+- subtracts **no trading fee at all** — but a *taker* entry in a Weather
+  market is ~4–5 %, while a *maker* fill is 0 (+rebate). Maker vs taker
+  is currently invisible to the model, yet it is the single biggest
+  controllable cost lever (≈8–9 % round-trip swing).
+
+### Implementation suggestion (complete)
+
+1. Config (`inference:`):
+   - `gas_cost: 0.0` (sponsored proxy flow; keep configurable for a
+     non-sponsored EOA).
+   - `market_category: "weather"` and `fee_rate_by_category: {weather:
+     0.05, crypto: 0.07, sports: 0.03, finance: 0.04, geopolitics: 0.0}`
+     (+ `maker_rebate_by_category`).
+   - `entry_is_taker: true` (we cross to enter), `exit_is_maker: true`
+     (we post a limit to exit → fee 0 + rebate), both overridable.
+2. `fusion.py` cost stack:
+   `fee_entry = feeRate·(1−p_entry)` if taker entry else 0
+   `fee_exit  = 0 − rebate·(maker)`  if maker exit else `feeRate·(1−p_exit)`
+   `net_edge = gross_edge − spread_cost − gas_cost − slippage
+               − fee_entry − fee_exit`
+   (p_entry ≈ best_ask, p_exit ≈ best_bid).
+3. Backtest engine must use the **same** cost stack (today it only
+   subtracts spread+slippage) so live and backtest agree.
+4. Expose maker/taker as a first-class execution choice (ties to EEE
+   order-type section ~l.946 and D13.3 basket layer): being a maker is
+   not just cheaper, it changes fill dynamics (adverse selection vs
+   informational edge — see discussion).
+5. Re-evaluate the `min_net_edge` threshold ONLY after this lands AND
+   D11 (real-book slippage) AND D6 (real edge) — not before.
+
+**Acceptance.** `net_edge` reflects venue reality (gas≈0 + category
+taker fee + maker/taker), identical in inference and backtest, all
+config-driven and documented; thresholds revisited post-D6/D11.
+Cross-refs: corrects **D2**; depends on **D11** (slippage), informs
+**D13.3** (maker lever), gated by **D6**.
+
 ---
 
 ## Done / implemented (kept for traceability)
