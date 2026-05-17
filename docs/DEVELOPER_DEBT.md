@@ -121,7 +121,27 @@ implemented but cannot validate anything on 1.7 d.
 market groups (audit §7 open item 1). Until then, m1/m2/m6/m7 are **not
 validated**.
 
-## D7 — Corrupt `taipei.db` (1/51 cities silently dropped) 🔴
+## D7 — Corrupt `taipei.db` (1/51 cities silently dropped) 🟡 (2026-05-17)
+
+**PARTIALLY RESOLVED — code/runbook/quarantine done; data restore is a
+maintainer VPS re-pull (the only open piece).** Forensic finding:
+`taipei.db` is malformed at the **`ticks` b-tree root** (`Tree 4/6`,
+`PRAGMA quick_check`/read fail); the other tables read fine. **0 ticks
+rows recoverable in pure Python**, no `sqlite3` CLI on the box → local
+`.recover` of the primary table is impossible; re-pull is mandatory.
+Delivered: (a) `analyze_ingestion._integrity_problem` +
+`status="CORRUPT"` so the weekly GATE LOUDLY surfaces a malformed DB
+instead of mislabelling it `NO_TICKS` (+ a `[FAIL]` footer; fixed a
+latent `r['res']` KeyError this exposed); verified live —
+`{OK:49, NO_RESOLUTION:1, CORRUPT:1(taipei)}`. (b) `taipei.db`
+quarantined → `data/raw/_corrupt/taipei.db.corrupt-2026-05-17`
+(reversible; `data/raw` gitignored; pipeline now cleanly skips taipei).
+(c) Runbook `WEEKLY_MAINTENANCE.md` → “Corrupt city DB (detect /
+repair)” + GATE-pass criterion “no city CORRUPT”. (d) Tests
+`tests/test_d7_corrupt_db_detector.py` 3/3 (+D8 8/8). **Open:** restore
+taipei (51/51) via the documented VPS re-pull — needs VPS credentials
+(maintainer action). Status stays 🟡 until taipei is back and
+aligner+ingestion pass on it.
 
 **What.** `taipei`: `database disk image is malformed` in both aligner and
 ingestion. The synced/archived `data/raw/taipei.db` is corrupt.

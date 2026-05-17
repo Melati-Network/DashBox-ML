@@ -56,6 +56,31 @@ def _one(conn, sql, params=()):
         return None
 
 
+def _integrity_problem(conn):
+    """Return a problem string if the DB is corrupt, else None.
+
+    D7: a malformed image often opens fine and only bites on READ — the
+    rest of analyze_city swallows those errors (`_one` → None → `or 0`),
+    so a corrupt city would masquerade as NO_TICKS ("no data yet")
+    instead of CORRUPT. quick_check is far cheaper than integrity_check;
+    we then probe the critical `ticks` table directly.
+    """
+    try:
+        qc = conn.execute("PRAGMA quick_check(1)").fetchone()
+    except Exception as e:  # noqa: BLE001
+        return f"quick_check raised: {e}"
+    if qc and str(qc[0]).strip().lower() != "ok":
+        return f"quick_check: {str(qc[0])[:160]}"
+    try:
+        conn.execute("SELECT COUNT(*) FROM ticks").fetchone()
+    except Exception as e:  # noqa: BLE001
+        msg = str(e)
+        if "malformed" in msg or "disk image" in msg or "corrupt" in msg:
+            return f"ticks unreadable: {msg}"
+        # a plain missing-table is handled by the normal path
+    return None
+
+
 def analyze_city(db_path: Path) -> dict:
     city = db_path.stem
     d = {"city": city, "issues": [], "status": "OK"}
@@ -65,6 +90,13 @@ def analyze_city(db_path: Path) -> dict:
         return {"city": city, "status": "OPEN_ERROR", "issues": [str(e)]}
 
     try:
+        prob = _integrity_problem(conn)
+        if prob:
+            # CORRUPT is distinct from NO_TICKS/OPEN_ERROR so the GATE
+            # surfaces it loudly instead of silently dropping the city.
+            d["status"] = "CORRUPT"
+            d["issues"].append(prob)
+            return d  # `finally` still closes conn
         tabs = _tables(conn)
         for req in ("ticks", "observations", "forecast_snapshots"):
             if req not in tabs:
@@ -253,8 +285,9 @@ def main():
     agg = {"yes": 0, "surv": 0, "res": 0, "ok": 0}
     flags = {}
     for r in results:
-        if r.get("status") in ("OPEN_ERROR",):
-            print(f"{r['city']:14}  OPEN_ERROR {r['issues']}")
+        if r.get("status") in ("OPEN_ERROR", "CORRUPT"):
+            flags[r["status"]] = flags.get(r["status"], 0) + 1
+            print(f"{r['city']:14}  {r['status']} {r['issues']}")
             continue
         agg["yes"] += r["yes"]; agg["surv"] += r["survives_join"]
         agg["res"] += r["res"]
@@ -271,8 +304,17 @@ def main():
     n = len(results)
     print(f"cities={n}  YES_ticks={agg['yes']:,}  survive_join={agg['surv']:,} "
           f"({100*agg['surv']/max(agg['yes'],1):.1f}%)  with_resolution="
-          f"{sum(1 for r in results if r['res']>0)}/{n}  OK={agg['ok']}/{n}")
+          f"{sum(1 for r in results if r.get('res',0)>0)}/{n}  "
+          f"OK={agg['ok']}/{n}")
     print("status breakdown:", flags)
+
+    if flags.get("CORRUPT"):
+        bad = [r["city"] for r in results if r.get("status") == "CORRUPT"]
+        print(f"\n[FAIL] CORRUPT database(s): {bad} -- the GATE MUST FAIL. "
+              f"A malformed primary table is NOT pure-Python recoverable; "
+              f"quarantine + re-pull from the VPS. Runbook: "
+              f"docs/WEEKLY_MAINTENANCE.md -> 'Corrupt city DB "
+              f"(detect / repair)'.")
 
     # DuckDB coverage (ingested vs collected) — pre-sync awareness
     dd = duckdb_coverage(Path(args.duckdb_dir))

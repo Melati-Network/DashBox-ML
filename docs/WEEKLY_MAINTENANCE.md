@@ -104,11 +104,62 @@ GATE **PASSES** only if **all** hold:
 - `join%` is in its normal band (not collapsed near 0).
 - span / date range **advanced** vs last week (new data really arrived).
 - per-city row counts look sane (no city silently empty).
+- **no city is `CORRUPT`** (nor `OPEN_ERROR`) — see *Corrupt city DB*
+  below; a malformed DB must never be ingested.
 - Step 1 reported `reset=0` and `failed=0` (or failures understood).
 
 ❌ **If the GATE fails: STOP. Do NOT run Step 5. Do NOT delete any
 backup.** Investigate (collector not redeployed? sync incomplete? a
 reset?) before trusting this week's data.
+
+### Corrupt city DB (detect / repair) — D7
+
+A malformed SQLite image usually **opens fine and only fails on READ**,
+so without an explicit check a corrupt city silently looks like
+`NO_TICKS` ("no data yet") and gets dropped. Step 2 now classifies it
+distinctly:
+
+```
+taipei          CORRUPT ['quick_check: *** in database main *** ...']
+status breakdown: {'OK': 49, 'NO_RESOLUTION': 1, 'CORRUPT': 1}
+[FAIL] CORRUPT database(s): ['taipei'] -- the GATE MUST FAIL. ...
+```
+
+**Detect.** `python scripts\analyze_ingestion.py` → any city with
+status **`CORRUPT`** (or the `[FAIL] CORRUPT database(s)` footer) fails
+the GATE. (`analyze_ingestion._integrity_problem` runs
+`PRAGMA quick_check` + a `ticks` read probe per city.)
+
+**Repair (in order):**
+1. **Quarantine** the bad file so it stops poisoning runs (reversible,
+   `data/raw` is gitignored — no git impact):
+   ```powershell
+   mkdir data\raw\_corrupt 2>$null
+   move data\raw\<city>.db data\raw\_corrupt\<city>.db.corrupt-<date>
+   ```
+   The pipeline then cleanly skips that city until it is restored.
+2. **Re-pull the authoritative copy from the VPS** — the collector's
+   live DB is the source of truth. Either pull just that one file
+   (preferred, minimal) with `scp`/`rsync` of `data/raw/<city>.db` using
+   the host/path from your `scripts/sync_vps_db.env` (see
+   *Prerequisites*), **or** run the full mirror sync
+   `python scripts\sync_vps_db.py` (refreshes all of `data/raw`).
+   ⚠️ The **delta** sync (`sync_vps_delta.py`) does NOT fix corruption —
+   it appends onto the broken local base; you need a **full** re-pull
+   of that file.
+3. `.recover` is **only** viable if a `sqlite3` CLI is on PATH AND the
+   corruption is not in a primary table. Note: `taipei.db` (2026-05-17)
+   was malformed at the **`ticks` b-tree root** — 0 rows recoverable in
+   pure Python, no `sqlite3` CLI present → **re-pull was mandatory**.
+   Do not trust a partially-`.recover`-ed price table (silent-edge
+   risk, same class as the leakage audit).
+4. Re-run Step 2; confirm the city is no longer `CORRUPT` and its
+   span/rows look sane before Step 3.
+
+> 📌 **Open item (D7):** `data/raw/_corrupt/taipei.db.corrupt-2026-05-17`
+> is quarantined; restoring taipei (51/51 cities) requires the VPS
+> re-pull above — a maintainer action with VPS credentials, tracked in
+> `docs/DEVELOPER_DEBT.md` D7 until done.
 
 ### Step 3 — Ingest into the DuckDB training store (2–10 min)
 ```powershell
