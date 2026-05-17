@@ -13,6 +13,7 @@ import pandas as pd
 
 from dashbox_ml.backtest.engine import BacktestEngine
 from dashbox_ml.utils.config import load_config
+from dashbox_ml.utils.cost_model import resolve_rates
 
 
 def _sample_decisions(n: int = 20) -> pd.DataFrame:
@@ -54,6 +55,7 @@ def main():
         output_dir = "data/backtest"
         output_path = Path(output_dir) / "backtest_sample.parquet"
         bt_config = {}
+        inf_cost = {}
     else:
         config = load_config(args.config)
         decisions_path = Path(config.paths["decisions"]) / "decisions_v1.parquet"
@@ -98,13 +100,24 @@ def main():
             logger.info(f"Backtesting on time-split test set: {len(df):,} rows ({df['timestamp'].min()} -> {df['timestamp'].max()})")
 
         bt_config = config.get("backtest", {})
+        inf_cost = config.get("inference", {})
 
+    # D14: backtest uses the SAME venue cost model as fusion so live and
+    # backtest can never silently diverge. gas defaults to the inference
+    # value (≈0 on the sponsored flow) when present.
+    fee_rate, maker_rebate = resolve_rates(inf_cost)
     engine = BacktestEngine(
         initial_capital=bt_config.get("initial_capital", 10000),
         max_position_size_usd=bt_config.get("max_position_size_usd", 500),
-        gas_cost_pct=bt_config.get("gas_cost_pct", 0.01),
+        gas_cost_pct=inf_cost.get("gas_cost", bt_config.get("gas_cost_pct", 0.0)),
         slippage_factor=bt_config.get("slippage_factor", 0.5),
         default_hold_hours=bt_config.get("default_hold_hours", 2),
+        fee_rate=fee_rate,
+        entry_is_taker=bool(inf_cost.get("entry_is_taker", True)),
+        exit_is_maker=bool(inf_cost.get("exit_is_maker", True)),
+        maker_rebate=maker_rebate,
+        count_maker_rebate=bool(inf_cost.get("count_maker_rebate", False)),
+        min_net_return=float(inf_cost.get("min_net_return", 0.12)),
     )
 
     trades = engine.run(df)

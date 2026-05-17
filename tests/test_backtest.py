@@ -91,16 +91,24 @@ def test_backtest_spread_filter_rejects_wide_spread():
     assert len(trades) == 1
 
 
-def test_backtest_edge_filter_rejects_low_edge():
-    """Trades with net_edge <= 0.12 must be rejected."""
-    engine = BacktestEngine()
-    df = _make_decisions(3, [0.10, 0.10, 0.10])
-    df.loc[0, "net_edge"] = 0.10  # too low
-    df.loc[1, "net_edge"] = 0.12  # exactly at threshold → rejected (> 0.12 required)
-    df.loc[2, "net_edge"] = 0.13  # ok
+def test_backtest_edge_gate_is_return_space():
+    """D13.5/D14: the edge gate is RETURN space, not price-point.
+
+    Gate = net_edge/best_ask >= min_net_return. With best_ask=0.20 and
+    the default min_net_return=0.12 the price-point threshold is
+    net_edge >= 0.12*0.20 = 0.024 (was the legacy net_edge>0.12).
+    """
+    engine = BacktestEngine()                         # min_net_return=0.12
+    df = _make_decisions(3, [0.10, 0.10, 0.10])       # best_ask=0.20
+    df.loc[0, "net_edge"] = 0.010   # net_return 0.05  < 0.12 → reject
+    df.loc[1, "net_edge"] = 0.024   # net_return 0.12  >= 0.12 → keep
+    df.loc[2, "net_edge"] = 0.050   # net_return 0.25  >= 0.12 → keep
 
     trades = engine.run(df)
-    assert len(trades) == 1
+    assert len(trades) == 2
+    # the rejected one is the low-return row (bin order preserved)
+    assert trades["bin"].tolist() == [1, 1]
+    assert (trades["entry_net_return"] >= 0.12).all()
 
 
 def test_backtest_force_exit_on_impossible():

@@ -259,9 +259,11 @@ inference:
   # best_ask); trade iff net_return >= min_net_return. Reason: a fixed
   # price-point threshold is NOT bin-invariant (0.12pt ~= 82% return at
   # p=0.15 vs 24% at p=0.50) - brutal on the cheap bins we trade.
-  # The min_net_return NUMBER is deliberately deferred to D14#5/post-D6
-  # (DEVELOPER_DEBT_PLAN.md Phase 4) - do NOT hardcode from legacy 12/20.
-  # min_net_return: <TBD post-D6>   # Phase-1 D14(code) wires the gate
+  # The min_net_return NUMBER stays UNCALIBRATED until D14#5/post-D6
+  # (Plan Phase 4). The value below is a PLACEHOLDER (the EEE doc's "12%"
+  # reinterpreted as a RETURN, per §11.1 note) so the return-space gate
+  # can RUN — it is NOT validated; do not quote it as a calibrated bar.
+  min_net_return: 0.12        # D13.5 gate (PLACEHOLDER — NOT calibrated)
   #
   # EEE §9.1/§11.1 decision thresholds (D1+D2 net-edge / Kelly engine)
   # min_net_edge below is the legacy PRICE-POINT value still read by
@@ -277,8 +279,38 @@ inference:
   return_conflict_hi: 0.15    # doc l.762: m3 up but m8 sign down → veto
   min_hours_to_resolve: 2     # §11.1 Time Guard
   slippage_max: 0.05          # §9.1 step 7
-  gas_cost: 0.01              # §9.1 step 4 on-chain cost
+  # D14: gas ≈ 0 — Polymarket sponsors gas for the proxy/email (Magic)
+  # flow this project uses (Relayer pays). Keep configurable for a
+  # non-sponsored EOA. (Was 0.01 — over-penalised the edge.)
+  gas_cost: 0.0               # §9.1 step 4 on-chain cost
   nominal_order_usd: 100      # for the pre-sizing slippage estimate
+
+  # D14 venue cost model (price-point; IDENTICAL in fusion & backtest via
+  # dashbox_ml/utils/cost_model.py). Fee = feeRate*p*(1-p), taker-only;
+  # maker pays 0. The 20-25%/category maker rebate is fill-dependent and
+  # UNVALIDATED on snapshot data (D11.5) → NOT credited unless
+  # count_maker_rebate: true. Rates verified vs official docs 2026-05-17.
+  market_category: "weather"
+  fee_rate_by_category:
+    weather: 0.05
+    crypto: 0.07
+    sports: 0.03
+    finance: 0.04
+    politics: 0.04
+    tech: 0.04
+    geopolitics: 0.0
+  maker_rebate_by_category:
+    weather: 0.25
+    crypto: 0.20
+    sports: 0.25
+    finance: 0.25
+    politics: 0.25
+    tech: 0.25
+    geopolitics: 0.0
+  entry_is_taker: true        # we cross the book to enter
+  exit_is_maker: true         # we post a limit to exit (fee 0)
+  count_maker_rebate: false   # D11.5: maker fill unproven → no rebate credit
+
   # §11.2 fractional Kelly
   kelly_fraction: 0.25
   kelly_cap: 0.10

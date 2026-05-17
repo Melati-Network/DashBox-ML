@@ -27,6 +27,8 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
+from dashbox_ml.utils.cost_model import resolve_rates, round_trip_fee
+
 logger = logging.getLogger(__name__)
 
 
@@ -50,8 +52,18 @@ class FusionEngine:
         self.is_impossible_block = float(inf.get("is_impossible_block", 0.90))  # §11.3 Hermes
         self.return_conflict_hi = float(inf.get("return_conflict_hi", 0.15))    # doc l.762
         self.min_hours_to_resolve = float(inf.get("min_hours_to_resolve", 2.0)) # §11.1 Time
-        self.gas_cost = float(inf.get("gas_cost", 0.01))                  # §9.1 step 4
+        # D14: gas ≈ 0 on the sponsored proxy/email flow (was 0.01).
+        self.gas_cost = float(inf.get("gas_cost", 0.0))                   # §9.1 step 4
         self.nominal_order_usd = float(inf.get("nominal_order_usd", 100.0))
+        # D14 venue cost model (price-point) — IDENTICAL stack in backtest.
+        self.fee_rate, self.maker_rebate = resolve_rates(inf)
+        self.entry_is_taker = bool(inf.get("entry_is_taker", True))
+        self.exit_is_maker = bool(inf.get("exit_is_maker", True))
+        self.count_maker_rebate = bool(inf.get("count_maker_rebate", False))
+        # D13.5: gate is in RETURN space. This number is a PLACEHOLDER
+        # (the EEE doc's 12% reinterpreted as a return) — NOT calibrated;
+        # real value deferred to D14#5 / post-D6 (DEVELOPER_DEBT D13.5).
+        self.min_net_return = float(inf.get("min_net_return", 0.12))
         self.kelly_fraction = float(inf.get("kelly_fraction", 0.25))      # §11.2
         self.kelly_cap = float(inf.get("kelly_cap", 0.10))
         self.bankroll_usd = float(inf.get("bankroll_usd", 1000.0))
@@ -108,8 +120,25 @@ class FusionEngine:
         bid_depth = self._col(df, "bid_depth", 0.0)
         df["slippage_estimate"] = ((self.nominal_order_usd
                                     / ask_depth.clip(lower=1.0)) * 0.5)
+        # D14: trading fee in PRICE-POINT space (feeRate*p*(1-p), taker
+        # entry / maker exit), NOT feeRate*(1-p). entry≈best_ask,
+        # exit≈best_bid. Same cost_model used by the backtest engine.
+        fee_e, fee_x = round_trip_fee(
+            ba, bb, self.fee_rate,
+            entry_is_taker=self.entry_is_taker,
+            exit_is_maker=self.exit_is_maker,
+            maker_rebate=self.maker_rebate,
+            count_maker_rebate=self.count_maker_rebate)
+        df["fee_entry"], df["fee_exit"] = fee_e, fee_x
+        # NOTE (D14 follow-up): spread_pct here is (ask-bid)/mid (a ratio),
+        # while gross_edge/fee are price-point — a pre-existing unit mix
+        # left intentionally untouched (out of D13.5/D14-fee scope; tracked
+        # in D14). Only the fee term is corrected here.
         df["net_edge"] = (df["gross_edge"] - df["spread_pct"]
-                          - self.gas_cost - df["slippage_estimate"])
+                          - self.gas_cost - df["slippage_estimate"]
+                          - df["fee_entry"] - df["fee_exit"])
+        # D13.5: the DECISION GATE is evaluated in RETURN space.
+        df["net_return"] = df["net_edge"] / ba.replace(0, np.nan)
 
         # §9.1 step 5: prob_win + EV
         df["prob_win"] = np.where(df["gross_edge"] > 0,
@@ -135,7 +164,7 @@ class FusionEngine:
 
         # §11.1 Five Guards + §9.1 step 7 (each counted independently)
         g_dir = df["gross_edge"] > 0                                  # must be underpriced
-        g_edge = df["net_edge"] > self.min_net_edge                   # Edge Guard
+        g_edge = df["net_return"] >= self.min_net_return              # Edge Guard (D13.5 return space)
         g_conf = (prob_pos > self.prob_pos_min) & (regime != "reverse")  # Confidence Guard
         g_regime = regime.isin(self.regime_allowed)                   # §9.1 step 7
         g_liq = ((bid_depth > self.min_bid_depth)
@@ -190,6 +219,7 @@ class FusionEngine:
         bd["final_buy_yes"] = int((df["signal"] == "BUY_YES").sum())
         bd["final_no_trade"] = int(n - bd["final_buy_yes"])
         bd["min_net_edge"] = self.min_net_edge
+        bd["min_net_return"] = self.min_net_return        # D13.5 gate (placeholder)
         self._last_breakdown = bd
         self._log_breakdown(bd)
         return df
@@ -228,6 +258,7 @@ class FusionEngine:
         bt_needed = [
             "best_bid", "best_ask", "bid_depth", "ask_depth", "spread_pct",
             "label_realized_return_2h", "pred_m7_is_impossible_prob",
+            "net_return", "fee_entry", "fee_exit",   # D14: backtest parity
         ]
         pred_cols = [c for c in df.columns if c.startswith("pred_")]
         cols = schema + [c for c in bt_needed if c not in schema] + pred_cols

@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from dashbox_ml.backtest.metrics import compute_metrics
+from dashbox_ml.utils.cost_model import round_trip_fee
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,13 @@ class BacktestEngine:
         slippage_factor: float = 0.5,
         default_hold_hours: float = 2.0,
         impossible_threshold: float = 0.9,
+        # D14 venue cost model — MUST match fusion (cost_model.py).
+        fee_rate: float = 0.0,
+        entry_is_taker: bool = True,
+        exit_is_maker: bool = True,
+        maker_rebate: float = 0.0,
+        count_maker_rebate: bool = False,
+        min_net_return: float = 0.12,   # D13.5 gate (placeholder; D14#5/D6)
     ):
         self.initial_capital = initial_capital
         self.max_position_size_usd = max_position_size_usd
@@ -41,6 +49,12 @@ class BacktestEngine:
         self.slippage_factor = slippage_factor
         self.default_hold_hours = default_hold_hours
         self.impossible_threshold = impossible_threshold
+        self.fee_rate = fee_rate
+        self.entry_is_taker = entry_is_taker
+        self.exit_is_maker = exit_is_maker
+        self.maker_rebate = maker_rebate
+        self.count_maker_rebate = count_maker_rebate
+        self.min_net_return = min_net_return
 
     def run(self, decisions_df: pd.DataFrame) -> pd.DataFrame:
         """Run backtest on decisions and return trade log.
@@ -72,8 +86,18 @@ class BacktestEngine:
         # 2. Spread filter
         trades["spread_ok"] = trades.get("spread_pct", 1.0) < 0.15
 
-        # 3. Net edge filter (must exceed min threshold)
-        trades["edge_ok"] = trades.get("net_edge", 0.0) > 0.12
+        # 3. D13.5/D14: edge gate in RETURN space, SAME metric as fusion.
+        #    Prefer fusion's emitted net_return; else net_edge/best_ask.
+        _ba = pd.to_numeric(trades.get("best_ask"), errors="coerce")
+        if "net_return" in trades.columns:
+            _entry_nr = pd.to_numeric(trades["net_return"], errors="coerce")
+        elif "net_edge" in trades.columns:
+            _entry_nr = (pd.to_numeric(trades["net_edge"], errors="coerce")
+                         / _ba.replace(0, np.nan))
+        else:
+            _entry_nr = pd.Series(np.nan, index=trades.index)
+        trades["entry_net_return"] = _entry_nr
+        trades["edge_ok"] = (_entry_nr >= self.min_net_return).fillna(False)
 
         trades["passed_filters"] = (
             trades["liquidity_ok"] & trades["spread_ok"] & trades["edge_ok"]
@@ -128,10 +152,22 @@ class BacktestEngine:
         # NOTE: label_realized_return_2h is already net of bid-ask spread
         # (LabelGenerator computes return as buy-at-ask -> sell-at-future-bid).
         # Only subtract gas and slippage here to avoid double-counting spread.
+        # D14: subtract the SAME price-point trading fee as fusion
+        # (cost_model.round_trip_fee). Spread is already in the label
+        # (buy@ask→sell@bid), so do NOT subtract it again here.
+        fee_e, fee_x = round_trip_fee(
+            trades["entry_price"], trades["exit_price"], self.fee_rate,
+            entry_is_taker=self.entry_is_taker,
+            exit_is_maker=self.exit_is_maker,
+            maker_rebate=self.maker_rebate,
+            count_maker_rebate=self.count_maker_rebate)
+        trades["fee_entry"], trades["fee_exit"] = fee_e, fee_x
         trades["net_return"] = (
             trades["realized_return"]
             - self.gas_cost_pct
             - trades["slippage_pct"]
+            - trades["fee_entry"]
+            - trades["fee_exit"]
         )
         trades["is_win"] = trades["net_return"] > 0
 
@@ -149,6 +185,7 @@ class BacktestEngine:
             "timestamp", "city", "bin", "signal",
             "entry_price", "exit_price",
             "realized_return", "round_trip_spread_cost", "slippage_pct",
+            "entry_net_return", "fee_entry", "fee_exit",
             "net_return", "is_win", "position_size", "pnl",
             "cumulative_pnl", "peak_pnl", "drawdown",
         ]

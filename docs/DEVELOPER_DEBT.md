@@ -390,7 +390,28 @@ documented BEFORE any D14 threshold calibration — this part is not
 D6-gated and should be done now.** Until then this item only
 *preserves intent*.
 
-## D14 — Correct per-trade cost model: gas≈0, category taker fee, maker/taker 🔴
+## D14 — Correct per-trade cost model: gas≈0, category taker fee, maker/taker 🟢 (2026-05-17)
+
+**RESOLVED (mechanism) — threshold calibration stays Phase 4.** New
+`dashbox_ml/utils/cost_model.py` is the SINGLE source of truth used
+IDENTICALLY by `fusion.py` and `backtest/engine.py` (D14 "must be
+identical"): price-point fee `feeRate·p·(1−p)` (NOT `feeRate·(1−p)`),
+taker-only, maker = 0 (the 20–25% rebate is fill-unproven → not credited
+unless `count_maker_rebate`, ties D11.5), `gas_cost` default 0.0
+(sponsored proxy/email flow). Category rates verified vs official docs.
+The D13.5 decision is wired: `net_edge` stays price-point, the **gate
+is `net_return = net_edge / entry_price ≥ min_net_return`** in fusion AND
+backtest. Config: `market_category`, `fee_rate_by_category`,
+`maker_rebate_by_category`, `entry_is_taker`, `exit_is_maker`,
+`count_maker_rebate`, `gas_cost: 0.0`, `min_net_return` (PLACEHOLDER —
+NOT calibrated). Verified: `tests/test_d14_cost_model.py` 7/7 (fee curve
+peaks at 0.50, %-capital monotonic, fusion↔backtest↔cost_model fee
+identical, gate is return-space) + D10 6/6 + backtest 8/8 (legacy
+`net_edge>0.12` test rewritten to the return-space contract) + D8/D7
+regression — 31 passed, 0 skip. **Still open (Phase 4 / D14 #5):** the
+actual `min_net_return`/Kelly NUMBER, gated by D6 (real edge) + D11
+(real slippage) — never calibrate from legacy 12/20. Original analysis +
+unit-correction box kept below.
 
 D2 implemented a cost-aware `net_edge` but with **two wrong assumptions**
 (verified against official Polymarket docs, 2026-05-17). This makes the

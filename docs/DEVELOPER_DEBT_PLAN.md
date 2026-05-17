@@ -77,7 +77,7 @@ Each step lands behind the **D10** test once D10 exists, so do D10 first.
 | 1 | **D10** ✅ | `tests/test_d10_pipeline_smoke.py`: real raw DBs, timestamps rescaled ~120 d + forced signal path. 6/6 hard asserts (0 skips, ~10 s): m1+m3 trained & walk-forward, 0 leak/price cols, group OVERLAP=0, corr recorded, registry+artifacts written, backtest numeric. **DONE — regression gate now live for #2–#6 and Phase 2/3.** | done |
 | 2 | **D8** ✅ | `model_guard.py`: pre-train atomic snapshot+retention (wired in run_training); `check_registry_health` in run_inference refuses/loud-warns on missing/inconsistent/stale models. Config `snapshot_retain`/`strict_registry`. **DONE — 8/8 unit tests + D10 green.** | done |
 | 3 | **D7** 🟡 | Detector (`analyze_ingestion` → `CORRUPT`) + quarantine + `WEEKLY_MAINTENANCE.md` runbook + tests **DONE**; taipei `ticks` unrecoverable locally → **re-pull from VPS still open** (maintainer creds). | partial — 50/51 clean; taipei pending re-pull |
-| 4 | **D14 (code)** | Unit-correct `feeRate·p·(1−p)` fee in `fusion.py`; **identical** stack in backtest engine; config-driven maker/taker, `gas_cost=0`. Asserted by D10. | Makes `net_edge` venue-real (math only; threshold tuning → Phase 4). |
+| 4 | **D14 (code)** ✅ | `utils/cost_model.py` (single source) used identically by fusion + backtest: `feeRate·p·(1−p)`, taker-only, maker 0, gas 0; D13.5 return-space gate wired. **DONE — 7/7 + D10 + backtest regression green.** Threshold NUMBER stays Phase 4. | done |
 | 5 | **D4** | One declarative feature-group registry; models declare allowed groups; D10 asserts no out-of-policy column reaches a model (replaces hardcoded `PRICE_FEATURE_COLS`/`LEAK_COLS` lists). | Ends the recurring "price used in two places" leak class. |
 | 6 | **D5** | Log/record `corr(model_prob, market_prob)` on the **live decision set** (covers the regression→`norm.cdf`→`model_prob` path, not just training binary); high corr → flag/suppress. | Closes the inference-side circularity gap. |
 
@@ -144,7 +144,7 @@ real slippage; D1–D15 Acceptances closeable.
 | D10 | 1 | no | 🟢 done (6/6 asserts, ~10s; regression gate live) |
 | D8 | 1 | no | 🟢 done (snapshot + staleness guard; 8/8 tests) |
 | D7 | 1 | no | 🟡 detector+runbook+quarantine+tests done; taipei re-pull (VPS creds) open |
-| D14 (code) | 1 | no (tuning→4) | 🔴 |
+| D14 (code) | 1 | no (tuning→4) | 🟢 done (cost_model; fusion≡backtest; 7/7 + regression) |
 | D4 | 1 | no | 🟡 |
 | D5 | 1 | no | 🟡 |
 | D15 | 2 | no (signif→D6) | 🔴 |
