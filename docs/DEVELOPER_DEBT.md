@@ -74,7 +74,29 @@ trades whose edge < cost can still pass (`fusion_score>0` and
 **Acceptance.** Decision driven by `net_edge` (cost subtracted) and
 calibrated `prob_win`, sized by Kelly, vs the doc thresholds.
 
-## D3 — Backtest on realized-return-after-spread, m3-centric 🔴
+## D3 — Backtest on realized-return-after-spread, m3-centric 🟢 (2026-05-18)
+
+**RESOLVED.** `dashbox_ml/backtest/rr_backtest.py` +
+`scripts/run_rr_backtest.py`. Consumes the **D15 clean dataset**
+(both sides, dead quotes excluded, terminal from the resolution
+tables) and runs the **D14-correct** `BacktestEngine`
+(price-point fee, real spread). **Realized-return-after-spread**:
+entry = `best_ask` at t0, exit = `best_bid` of the SAME token at the
+last non-dead quote in `(t0, t0+hold]` AND `≤ terminal_at`; no valid
+exit → candidate SKIPPED (no biased fallback). One isolated
+`condition_id` market per token → **group-disjoint by construction**
+(audit §7). `net_edge≡0` so D3 measures the **unconditional** RR
+distribution (enter every eligible bin) — using `realized` as a gate
+input would be look-ahead and is forbidden; the return-space gate is
+validated in the D14 tests, not re-imposed here. m3-as-entry-selector
+is deliberately D6-era (D12.5). Verified `tests/test_d3_rr_backtest.py`
+4/4 + CLI (nyc YES dec=11,532/trades=4,148; NO dec=10,634/trades=3,358
+through the D14 fee+liquidity+spread filters). **Numbers are PLUMBING
+ONLY — never quoted as performance until D6.** A latent bug was caught
+in passing: `run_rr_city` had inherited config's placeholder
+`min_net_return=0.12`, which (with `net_edge≡0`) silently rejected
+every row → a false "0 trades"; the gate is now disabled
+unconditionally by design. Original analysis kept below.
 
 **What.** Backtest must use **realized return after spread**
 (`entry=best_ask`, `exit=best_bid`), per EEE doc 882/889–891 — not
@@ -364,6 +386,22 @@ remain open:
    `model_prob` to BUY_YES (YES underpriced) OR BUY_NO (YES overpriced ≡
    NO underpriced); (c) NO-book slippage via D11. Collector is fine; the
    change is pipeline + decision, gated by D6/D11/D14.
+
+   **🟢 MEASUREMENT UNBLOCKED (2026-05-18) — spine rewrite intentionally
+   deferred.** The actual D12.4 acceptance ("BUY_NO *measurable*") is
+   DONE: D15 carries the NO series and **D3** (`rr_backtest`) runs the
+   D14-correct engine on `side='NO'` (verified nyc NO dec=10,634 /
+   trades=3,358, PLUMBING). NO-book slippage uses D11's side-agnostic
+   `slippage_for_notional`. **Deliberately NOT done — and correctly so
+   pre-D6:** un-dropping `side=='NO'` in `aligner/core.py:64` rewrites
+   the YES-centric snapshot grain the entire labels→features→8-model→
+   fusion spine is built on; doing that on ~2 days of data is **zero
+   validated value + a large regression surface** (evidence: the spine
+   is only 297 lines but every downstream stage assumes the YES grain).
+   The honest decision: the live-fusion BUY_YES/BUY_NO *mapping* + the
+   aligner-spine un-drop are a single **D6-era** change (no point before
+   real data); the measurement blocker D15 was built to remove is now
+   removed. Tracked here; revisit at D6.
 5. **m3/m8 wiring** — m3 predicted-return is now an output + the m8
    sign-conflict veto is applied, but m3 magnitude is not yet a primary
    sizing input (subsumed by D6: needs a trustworthy m3 first).

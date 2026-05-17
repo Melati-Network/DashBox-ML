@@ -103,9 +103,9 @@ maker-fill PnL only ever reported with its fill-risk band.
 
 | # | Item | Deliverable |
 |---|---|---|
-| 9 | **D12.4** | Stop dropping `side=='NO'` in `aligner/core.py:64`; carry NO as its own priced series (NO book independent — price from real NO ticks, not `1−YES`); decision maps `model_prob`→BUY_YES *or* BUY_NO; NO-book slippage via D11. |
+| 9 | **D12.4** 🟡 | **Measurement DONE** via D15+D3 (BUY_NO measurable: nyc NO trades=3,358, PLUMBING); NO slippage = D11. Aligner-spine un-drop + live fusion BUY_NO mapping **intentionally deferred to D6-era** (rewrites the YES grain → zero validated value + big regression surface pre-D6). |
 | 10 | **D9** | Reframe/subsume `m2 winning_bin` into the return/distribution view (or retire); not maintained standalone. |
-| 11 | **D3** | Backtest on **realized-return-after-spread** (`entry=best_ask`, `exit=best_bid`), m3-centric, group-disjoint, using the **D14** cost stack. Consumes the return label + re-spined decision. |
+| 11 | **D3** ✅ | `backtest/rr_backtest.py` + `scripts/run_rr_backtest.py`: realized-return-after-spread on D15, D14 costs, group-disjoint by construction, YES & NO. **DONE — 4/4 + CLI; PLUMBING until D6.** |
 
 **Phase 3 exit:** NO/cross-bin measurable; backtest uses
 realized-return-after-spread + correct costs; reproducible (NOT
@@ -149,9 +149,9 @@ real slippage; D1–D15 Acceptances closeable.
 | D5 | 1 | no | 🟢 done (inference corr guard recorded+suppressible; 3/3) |
 | D15 | 2 | no (signif→D6) | 🟢 done (clean_markets builder; 6/6 + CLI) |
 | D11 | 2 | no (signif→D6) | 🟢 done (extractor + D11.5 fill band; 6/6 + CLI) |
-| D12.4 | 3 | no (signif→D6) | 🔴 |
+| D12.4 | 3 | no (signif→D6) | 🟡 measurement done (D15+D3); aligner-spine + live BUY_NO = D6-era |
 | D9 | 3 | partial | 🔴 |
-| D3 | 3 | no (signif→D6) | 🔴 |
+| D3 | 3 | no (signif→D6) | 🟢 done (rr_backtest; 4/4 + CLI; PLUMBING) |
 | D6 | 4 | **yes (pure)** | 🔴 |
 | D12.1/.2/.3/.5 | 4 | yes | 🔴 |
 | D13.1–.4 | 4 | yes | 🔴 |
