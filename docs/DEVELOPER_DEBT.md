@@ -11,7 +11,17 @@ Status legend: 🔴 not started · 🟡 partially mitigated · 🟢 done (move o
 
 ---
 
-## D1 — Re-spine the model zoo to return / mispricing 🔴
+## D1 — Re-spine the model zoo to return / mispricing 🟢 (2026-05-17)
+
+**RESOLVED.** `fusion.py` rewritten: spine = m1→price-free `model_prob`,
+`gross_edge = model_prob − market_prob`; m3 predicted-return, m4
+prob_positive, m5 regime are the confidence/regime gates; m7
+is_impossible is a hard block; m6 is_winning only selects EXTENDED hold;
+m2 demoted (unused). Verified on real data (clean run, honest 0 trades on
+edgeless 2-day data) + synthetic positive/negative cases. Original
+analysis kept below for context.
+
+
 
 **What.** The de-facto signal spine is outcome/temperature classifiers
 (m1 temp, m2 winning_bin, m6 is_winning, m7 is_impossible). The EEE doc
@@ -29,7 +39,21 @@ inherit the per-market-constant-label group-leak risk (audit §7).
 computed explicitly; m6/m7/m2 demoted to auxiliary or reframed. Group-
 disjoint eval (already implemented) + ≥~80 days data.
 
-## D2 — Replace heuristic multiplicative fusion with EV / net_edge / Kelly 🔴
+## D2 — Replace heuristic multiplicative fusion with EV / net_edge / Kelly 🟢 (2026-05-17)
+
+**RESOLVED.** Heuristic `fusion_score = (1+m6·w)(1+m2·w)…` removed.
+Decision now per EEE §9.1: `net_edge = gross_edge − spread − gas −
+slippage`, `prob_win`, `ev`, the Five Guards (§11.1), and fractional
+Kelly sizing with cap (§11.2). Emits the full §9.2 schema **plus** the
+columns the backtest engine consumes (`best_bid/ask`, `bid/ask_depth`,
+`spread_pct`, `net_edge`, `label_realized_return_2h`) — the prior code
+never emitted `net_edge`, so the backtest's `net_edge>0.12` filter could
+*never* pass; that contract gap is now closed. Synthetic test proves a
+crafted positive-edge row → BUY_YES with correct net_edge & capped Kelly
+size; negative-edge / illiquid rows correctly rejected. Original analysis
+kept below for context.
+
+
 
 **What.** `fusion.py` builds `fusion_score` by multiplying ad-hoc
 `(1 + m6_prob·w)`, `(1 + m2_match·w)`, … and treats spread/depth as a
@@ -119,6 +143,92 @@ it is near-chance on 1.7 d and structurally redundant with the
 distributional view. Revisit as part of D1 (likely subsumed by a
 distribution/return formulation), not maintained as a standalone target.
 
+## D10 — Pipeline integration smoke-test on time-rescaled data 🔴
+
+**What.** There is no single test that runs the **global** pipeline
+(aligner→labels→features→training→inference→backtest) end-to-end with
+walk-forward multi-fold + m3 enabled + group-disjoint + price firewall +
+the corr guard, asserting invariants. The 80-day/15-day gates are
+*validation* guards, NOT prerequisites to *run* the code — so codebase
+correctness must be testable in seconds, decoupled from calendar data.
+
+**Why it matters.** Today the only way to "see m3 / walk-forward / a
+non-zero backtest" is to wait months OR hand-hack guards (as done for
+the 2026-05-17 manual test). The backtest engine's trade math (PnL,
+winrate, Sharpe, drawdown) is currently NOT exercised end-to-end because
+the live funnel yields 0 trades on small/edgeless data (it IS unit-tested
+in `tests/test_backtest.py`, but never via the real pipeline).
+
+**Acceptance.** A pytest that builds a fixture from the real 2-day data
+with **timestamps rescaled** so the span > 80 days (and a forced/synthetic
+signal path so ≥1 BUY_YES reaches the backtest), asserting: 8/8 (or
+expected skips); 0 leak/price cols; group OVERLAP=0; corr recorded;
+artifacts+registry written; backtest produces a numeric (non-error)
+summary. Then "is the codebase healthy?" = run pytest in seconds, anytime,
+while real data accrues. Results from rescaled data are PLUMBING ONLY —
+never quote as performance.
+
+## D11 — Full L2 order-book (`bids_json`/`asks_json`) memory/usage plan 🔴
+
+**What.** The collector stores the full Level-2 book per tick
+(`bids_json`/`asks_json`). The local append-only archive keeps them at
+full fidelity (correct — needed for slippage/depth, EEE doc §10 /
+lines ~907–914); DuckDB/training currently DROP them (`DROP_COLUMNS`).
+There is no defined plan for *how* to use them, and at 51 cities × ~thousands
+of bins × 15-min ticks × a year the raw JSON is very large — a memory/cost
+risk once data grows, with "no idea what to build" today.
+
+**Why it matters.** Deferring with no plan means either (a) the data is
+collected forever and never used, or (b) someone naively loads all JSON
+into RAM later and OOMs. Decide the usage contract *now*, before the data
+is huge.
+
+**Suggested usage (recommendation, not yet built).**
+1. **Keep raw JSON ONLY in the append-only archive** (already the design).
+   Never put `bids_json`/`asks_json` into DuckDB, parquet, or any model
+   input.
+2. **One-off / incremental extractor job** that *streams* the archive
+   per `(city, time-window)` and derives **compact scalar** features —
+   never materialising all books in memory:
+   - depth at N levels, cumulative size to move price X bps,
+   - **realized slippage for a $Y order** (walk the book → fill price −
+     best price), feeding cost-aware `net_edge` and Kelly sizing
+     (EEE doc 907–914, 985; ties to D2),
+   - book-imbalance beyond top-of-book, microprice.
+3. Training/inference consume **only the derived columns** (bounded
+   width), produced incrementally like the existing DuckDB ingest.
+4. Retention: VPS ticks already pruned by `prune_vps.py`; the local
+   archive keeps raw JSON but feature derivation is incremental and
+   memory-bounded, so growth is disk-only, never RAM.
+
+**Acceptance.** A documented order-book feature contract + a
+memory-bounded incremental extractor; training never touches raw JSON;
+slippage feeds the (future) net-edge/Kelly path (D2). Revisit when the
+return-spine work (D1) lands.
+
+## D12 — EEE risk/sizing completeness (spun off from D1/D2) 🔴
+
+D1/D2 implemented the core net-edge/Kelly decision. These EEE pieces were
+deliberately **NOT faked** (no model / portfolio state available) and
+remain open:
+
+1. **Risk model for `max_drawdown_2h`.** The §11.1 Drawdown Guard and the
+   §11.2 Kelly `risk_cap = 0.05/max_dd` are SKIPPED — no model predicts
+   max_dd and the label is forward-looking (leakage). Needs a trained
+   risk model; until then Kelly uses `min(kelly·frac, cap)` only.
+2. **Daily circuit breakers (§11.4)** — `daily_drawdown < 10%` is
+   portfolio/live state, not a per-row feature; belongs in an execution
+   `RiskManager`, not the per-row decision.
+3. **`prob_win` calibration** — currently `prob_win = model_prob` (the m1
+   Gaussian), exactly per §9.1 step 5; revisit with a calibrated
+   classifier when the return spine matures (ties to D6 data).
+4. **BUY_NO / short side & cross-bin arbitrage (§9.3)** — Phase-1
+   inference is long-YES only; the doc's overpriced-bin SELL and
+   distribution arbitrage are not implemented.
+5. **m3/m8 wiring** — m3 predicted-return is now an output + the m8
+   sign-conflict veto is applied, but m3 magnitude is not yet a primary
+   sizing input (subsumed by D6: needs a trustworthy m3 first).
+
 ---
 
 ## Done / implemented (kept for traceability)
@@ -130,6 +240,9 @@ distribution/return formulation), not maintained as a standalone target.
 - ✅ #3 Binary model ↔ market-price correlation guard
   (`test_model_vs_market_corr` + warn threshold).
 - ✅ Ingestion mixed-ISO8601 `obs_valid_time` parse fix.
+- ✅ D1 re-spine to return/mispricing + D2 EEE net-edge / EV / fractional
+  Kelly decision engine (`fusion.py` rewrite; EEE §9.1/§9.2/§11). Residual
+  EEE risk/sizing pieces spun off to **D12**.
 
 *Owner: ML/dev. Reviewed when training behaviour or strategy changes.
 Linked from README.*

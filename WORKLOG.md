@@ -529,6 +529,48 @@ AUDIT_LABEL_LEAKAGE_2026-05-17.md` §8 (gitignored).
 
 ---
 
+## 2026-05-17: D1+D2 — EEE net-edge / EV / Kelly decision engine
+
+**By:** AI Dev (Claude Opus 4.7). Not committed yet.
+
+### Change
+`dashbox_ml/inference/fusion.py` fully rewritten to the EEE doc spec
+(§9.1 per-bin eval, §9.2 output schema, §11.1 Five Guards, §11.2
+fractional Kelly). Removes the heuristic multiplicative `fusion_score`
+that had no EV meaning and re-injected the contract's own price via
+m6/m2 multipliers.
+
+- **D1 re-spine:** m1 → price-free `model_prob`; `gross_edge =
+  model_prob − market_prob`; m3/m4/m5 = confidence+regime gates; m7 hard
+  block; m6 only picks EXTENDED hold; m2 dropped.
+- **D2 EV/Kelly:** `net_edge = gross_edge − spread − gas − slippage`;
+  `prob_win`, `ev`; Five Guards; fractional Kelly w/ cap → `size_usd`.
+  Emits full §9.2 schema + the columns the backtest consumes
+  (`best_bid/ask`, `bid/ask_depth`, `spread_pct`, `net_edge`,
+  `label_realized_return_2h`) — prior code never emitted `net_edge`, so
+  the backtest's `net_edge>0.12` filter could never pass; gap closed.
+- Config: EEE thresholds added to `config.yaml inference:` (doc-grounded
+  defaults; code has fallbacks). Old `fusion:` weights now unused.
+- Residual EEE risk pieces (max_dd risk model + Kelly risk-cap, daily
+  circuit breaker, prob_win calibration, BUY_NO/short, cross-bin
+  arbitrage) NOT faked → spun off to DEVELOPER_DEBT **D12**.
+
+### Verification (empirical)
+- Real 2-day data: pipeline runs clean, **honest 0 trades** (no edge;
+  guard funnel: regime gate fails 100%, confidence ~100% — correct on
+  edgeless data), backtest intact, no crash.
+- Synthetic: positive-edge row → BUY_YES with correct
+  `net_edge` and Kelly size capped at `kelly_cap·bankroll`;
+  model_prob<price → NO_TRADE; 100% spread → liquidity guard NO_TRADE.
+  All per EEE formula.
+- Still gated on D6: 0 trades here is correctness, not performance.
+
+### Also added earlier this session (uncommitted)
+- DEVELOPER_DEBT.md D10 (pipeline smoke-test) + D11 (full L2 order-book
+  memory/usage plan) + linked from README.
+
+---
+
 ## Next: Model Validation on 30-Day Data
 
 - P1.4: Full pipeline run on 30 days (all 51 cities)

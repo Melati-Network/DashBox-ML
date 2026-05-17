@@ -239,12 +239,24 @@ inference:
   # Gaussian uncertainty proxy for temp → bin prob conversion
   sigma_proxy: "fc_disagreement_plus_half"  # fc_disagreement + 0.5
   
-  # Decision thresholds
-  min_net_edge: 0.12
-  max_spread_pct: 0.15
-  min_bid_depth: 100
+  # EEE §9.1/§11.1 decision thresholds (D1+D2 net-edge / Kelly engine)
+  min_net_edge: 0.12          # §11.1 Edge Guard minimum (0.20 preferred)
+  max_spread_pct: 0.15        # §11.1 Liquidity Guard
+  min_bid_depth: 100          # §11.1 Liquidity Guard
   min_ask_depth: 100
-  
+  prob_positive_min: 0.65     # §11.1 Confidence Guard (m4)
+  regime_allowed: ["fast_reprice", "slow_reprice"]   # §9.1 step 7 (m5)
+  is_impossible_block: 0.90   # §11.3 Hermes block (m7)
+  return_conflict_hi: 0.15    # doc l.762: m3 up but m8 sign down → veto
+  min_hours_to_resolve: 2     # §11.1 Time Guard
+  slippage_max: 0.05          # §9.1 step 7
+  gas_cost: 0.01              # §9.1 step 4 on-chain cost
+  nominal_order_usd: 100      # for the pre-sizing slippage estimate
+  # §11.2 fractional Kelly
+  kelly_fraction: 0.25
+  kelly_cap: 0.10
+  bankroll_usd: 1000          # size_usd = kelly_frac * bankroll
+
   # Risk filters
   time_boxed_hours: 2
   allow_extended_hold: false  # Phase 1: always false

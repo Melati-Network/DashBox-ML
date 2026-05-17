@@ -1,7 +1,27 @@
-"""Decision fusion engine: combine multi-model predictions into trading decisions."""
+"""Decision engine — EEE net-edge / EV / fractional-Kelly (D1+D2 re-spine).
+
+Faithful to the EEE doc §9.1 (per-bin evaluation), §9.2 (decision matrix
+output), §11.1 (the Five Guards) and §11.2 (fractional Kelly). This
+REPLACES the previous heuristic multiplicative `fusion_score` (which had
+no EV meaning, treated cost as a binary filter, and re-injected the
+contract's own price via m6/m2 multipliers — fusion methodology finding
+2026-05-17, docs/DEVELOPER_DEBT.md D1/D2).
+
+Spine (D1): m1 → price-free `model_prob` → `gross_edge = model_prob -
+market_prob`; m3 predicted return, m4 prob_positive, m5 regime as the
+confidence gates; m7 is_impossible as a hard block; m6 is_winning only
+selects EXTENDED hold; m2 is demoted (unused). Decision (D2): cost-aware
+`net_edge` + calibrated `prob_win` vs the doc thresholds, sized by
+fractional Kelly.
+
+NOTE (debt): the doc's max_drawdown / daily_drawdown guards and the Kelly
+risk-cap need a risk model + portfolio state — no such model exists in
+the zoo and the label is forward-looking (leakage), so those terms are
+SKIPPED here (documented in DEVELOPER_DEBT.md), never faked from labels.
+"""
 
 import logging
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
 import numpy as np
 import pandas as pd
@@ -11,192 +31,216 @@ logger = logging.getLogger(__name__)
 
 
 class FusionEngine:
-    """Fuse predictions from multiple models into a unified decision score.
-    
-    Strategy:
-    1. M1 (temp regression) provides base edge: model_prob - market_prob
-    2. M4 (prob_positive) scales edge by likelihood of positive return
-    3. M6 (is_winning) boosts edge for bins likely to win
-    4. M8 (return_sign) filters to positive-sign predictions
-    5. M7 (is_impossible) blocks trades on impossible bins
-    6. M5 (regime) optionally blocks low-movement regimes
-    7. M2 (winning_bin) provides auxiliary confirmation
-    """
+    """Per-(timestamp,city,bin) EV decision per EEE §9.1."""
 
     def __init__(self, config: Optional[Dict] = None):
         self.config = config or {}
-        self.fusion = self.config.get("fusion", {})
-        self.risk = self.config.get("risk", {})
+        inf = self.config.get("inference", {})
+        risk = self.config.get("risk", {})
+        # Thresholds — defaults match the EEE doc; config overrides.
+        self.min_net_edge = float(inf.get("min_net_edge", 0.12))          # §11.1 Edge Guard (min)
+        self.prob_pos_min = float(inf.get("prob_positive_min", 0.65))     # §11.1 Confidence
+        self.regime_allowed = set(inf.get(
+            "regime_allowed", ["fast_reprice", "slow_reprice"]))          # §9.1 step 7
+        self.max_spread_pct = float(inf.get("max_spread_pct",
+                                            risk.get("max_spread_pct", 0.15)))
+        self.min_bid_depth = float(inf.get("min_bid_depth", 100))         # §11.1 Liquidity
+        self.min_ask_depth = float(inf.get("min_ask_depth", 100))
+        self.slippage_max = float(inf.get("slippage_max", 0.05))          # §9.1 step 7
+        self.is_impossible_block = float(inf.get("is_impossible_block", 0.90))  # §11.3 Hermes
+        self.return_conflict_hi = float(inf.get("return_conflict_hi", 0.15))    # doc l.762
+        self.min_hours_to_resolve = float(inf.get("min_hours_to_resolve", 2.0)) # §11.1 Time
+        self.gas_cost = float(inf.get("gas_cost", 0.01))                  # §9.1 step 4
+        self.nominal_order_usd = float(inf.get("nominal_order_usd", 100.0))
+        self.kelly_fraction = float(inf.get("kelly_fraction", 0.25))      # §11.2
+        self.kelly_cap = float(inf.get("kelly_cap", 0.10))
+        self.bankroll_usd = float(inf.get("bankroll_usd", 1000.0))
+        self.default_hold_hours = float(inf.get("time_boxed_hours", 2.0))
+        self.extended_hold = bool(inf.get("allow_extended_hold", False))
+        self.extended_win_thr = float(inf.get("extended_hold_threshold", 0.85))
+        self.extended_max_hours = float(inf.get("extended_hold_max_hours", 8.0))
+        self.sigma_proxy = inf.get("sigma_proxy", "fc_disagreement_plus_half")
+        self._last_breakdown: Dict = {}
 
-    def fuse(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Apply fusion rules to produce unified decision scores."""
-        df = df.copy()
-        total_rows = len(df)
-        breakdown = {"total_rows": total_rows}
-
-        # --- Base M1 temperature signal ---
-        if "pred_m1_temp_regression" in df.columns:
-            df = self._apply_m1_signal(df)
-        else:
-            logger.warning("M1 prediction not found, using market mid as fallback")
-            df["m1_model_prob"] = df.get("mid_price", 0.5)
-            df["m1_edge"] = 0.0
-
-        # --- Fusion score: combine multiple models ---
-        df["fusion_score"] = df["m1_edge"].copy()
-        n_after_m1 = (df["fusion_score"] > 0).sum()
-        breakdown["after_m1_positive_edge"] = int(n_after_m1)
-
-        # M4: scale by prob of positive return
-        if "pred_m4_prob_positive_prob" in df.columns:
-            m4_weight = self.fusion.get("m4_weight", 1.0)
-            m4_min = self.fusion.get("m4_min_prob", 0.5)
-            m4_prob = df["pred_m4_prob_positive_prob"]
-            m4_passed = m4_prob >= m4_min
-            df["fusion_score"] *= np.where(m4_passed, m4_prob * m4_weight, 0.0)
-            breakdown["blocked_by_m4"] = int((~m4_passed).sum())
-            logger.info(f"M4 applied: min_prob={m4_min}, weight={m4_weight}")
-
-        # M6: boost if this bin is likely to win
-        if "pred_m6_is_winning_prob" in df.columns:
-            m6_weight = self.fusion.get("m6_weight", 1.0)
-            m6_prob = df["pred_m6_is_winning_prob"]
-            df["fusion_score"] *= (1 + m6_prob * m6_weight)
-            logger.info(f"M6 applied: weight={m6_weight}")
-
-        # M8: filter to positive return sign
-        if "pred_m8_return_sign_class" in df.columns:
-            m8_weight = self.fusion.get("m8_weight", 1.0)
-            # Class encoding: -1=negative, 0=neutral, 1=positive
-            # Only treat explicit +1 as "positive return predicted"
-            m8_positive = (df["pred_m8_return_sign_class"] == 1).astype(float)
-            m8_passed = m8_positive > 0
-            df["fusion_score"] *= np.where(m8_passed, m8_weight, 0.0)
-            breakdown["blocked_by_m8"] = int((~m8_passed).sum())
-            logger.info(f"M8 applied: weight={m8_weight}")
-
-        # M2: auxiliary confirmation (predicted winning bin == this bin)
-        if "pred_m2_winning_bin_class" in df.columns:
-            m2_weight = self.fusion.get("m2_weight", 0.5)
-            m2_match = (df["pred_m2_winning_bin_class"] == df["bin"]).astype(float)
-            df["fusion_score"] *= (1 + m2_match * m2_weight)
-            logger.info(f"M2 applied: weight={m2_weight}")
-
-        # --- Risk filters: block trades ---
-        df, risk_breakdown = self._apply_risk_filters(df)
-        breakdown.update(risk_breakdown)
-
-        # --- Final decision ---
-        min_edge = self.fusion.get("min_fusion_edge", 0.05)
-        df["signal"] = np.where(df["fusion_score"] >= min_edge, "BUY_YES", "NO_TRADE")
-
-        n_signals = (df["signal"] == "BUY_YES").sum()
-        breakdown["final_buy_yes"] = int(n_signals)
-        breakdown["final_no_trade"] = int(total_rows - n_signals)
-        breakdown["threshold"] = min_edge
-
-        self._log_breakdown(breakdown)
-        self._last_breakdown = breakdown
-
-        return df
-
-    def _log_breakdown(self, breakdown: Dict) -> None:
-        """Log and optionally save signal breakdown."""
-        lines = [
-            "Signal Breakdown:",
-            f"  Total rows evaluated: {breakdown['total_rows']:,}",
-            f"  After M1 positive edge: {breakdown.get('after_m1_positive_edge', 'N/A'):,}",
-            f"  Blocked by M4 (< threshold): {breakdown.get('blocked_by_m4', 0):,}",
-            f"  Blocked by M8 (not positive): {breakdown.get('blocked_by_m8', 0):,}",
-            f"  Blocked by M7 (impossible): {breakdown.get('blocked_by_m7', 0):,}",
-            f"  Blocked by spread/depth: {breakdown.get('blocked_by_spread_depth', 0):,}",
-            f"  Final BUY_YES: {breakdown['final_buy_yes']:,}",
-            f"  Final NO_TRADE: {breakdown['final_no_trade']:,}",
-        ]
-        for line in lines:
-            logger.info(line)
-
-    def _apply_m1_signal(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Compute M1-based model probability and edge."""
-        sigma_proxy = self.config.get("inference", {}).get("sigma_proxy", "fc_disagreement_plus_half")
-        df["pred_sigma"] = self._get_sigma(df, sigma_proxy)
-        df["z_score"] = (df["pred_m1_temp_regression"] - df["bin"]) / df["pred_sigma"].clip(lower=0.1)
-        df["m1_model_prob"] = norm.cdf(df["z_score"])
-        df["market_prob"] = df["mid_price"]
-        df["m1_edge"] = df["m1_model_prob"] - df["market_prob"]
-        return df
+    # ---- helpers ---------------------------------------------------- #
+    def _col(self, df: pd.DataFrame, name: str, default: float) -> pd.Series:
+        if name in df.columns:
+            return pd.to_numeric(df[name], errors="coerce")
+        return pd.Series(default, index=df.index, dtype=float)
 
     @staticmethod
     def _get_sigma(df: pd.DataFrame, sigma_proxy: str) -> pd.Series:
-        """Compute uncertainty proxy for Gaussian CDF."""
         if sigma_proxy == "fc_disagreement_plus_half":
-            return df.get("fc_disagreement", 0.5).fillna(0.5) + 0.5
-        elif sigma_proxy == "constant":
-            return pd.Series(1.0, index=df.index)
+            return df.get("fc_disagreement", pd.Series(0.5, index=df.index)).fillna(0.5) + 0.5
+        return pd.Series(1.0, index=df.index)
+
+    def _apply_m1_signal(self, df: pd.DataFrame) -> pd.DataFrame:
+        """§9.1 step 1-3: price-free model_prob from m1, then gross_edge."""
+        df["pred_sigma"] = self._get_sigma(df, self.sigma_proxy)
+        df["z_score"] = ((df["pred_m1_temp_regression"] - df["bin"])
+                         / df["pred_sigma"].clip(lower=0.1))
+        df["model_prob"] = norm.cdf(df["z_score"])
+        df["market_prob"] = pd.to_numeric(df["mid_price"], errors="coerce")
+        df["gross_edge"] = df["model_prob"] - df["market_prob"]
+        return df
+
+    # ---- core ------------------------------------------------------- #
+    def fuse(self, df: pd.DataFrame) -> pd.DataFrame:
+        df = df.copy()
+        n = len(df)
+        bd: Dict = {"total_rows": n}
+
+        if "pred_m1_temp_regression" not in df.columns:
+            logger.warning("M1 prediction absent — no model_prob, no trades.")
+            df["model_prob"] = np.nan
+            df["market_prob"] = pd.to_numeric(df.get("mid_price", 0.5),
+                                              errors="coerce")
+            df["gross_edge"] = np.nan
         else:
-            return pd.Series(1.0, index=df.index)
+            df = self._apply_m1_signal(df)
 
-    def _apply_risk_filters(self, df: pd.DataFrame) -> tuple:
-        """Apply risk management filters. Returns (df, breakdown_dict)."""
-        breakdown = {}
+        # §9.1 step 4: cost-adjusted net edge
+        bb = self._col(df, "best_bid", np.nan)
+        ba = self._col(df, "best_ask", np.nan)
+        mid = df["market_prob"].replace(0, np.nan)
+        df["spread_pct"] = ((ba - bb) / mid).clip(lower=0)
+        ask_depth = self._col(df, "ask_depth", 0.0)
+        bid_depth = self._col(df, "bid_depth", 0.0)
+        df["slippage_estimate"] = ((self.nominal_order_usd
+                                    / ask_depth.clip(lower=1.0)) * 0.5)
+        df["net_edge"] = (df["gross_edge"] - df["spread_pct"]
+                          - self.gas_cost - df["slippage_estimate"])
 
-        # M7: block impossible bins
-        if "pred_m7_is_impossible_prob" in df.columns:
-            m7_threshold = self.risk.get("impossible_threshold", 0.5)
-            blocked = df["pred_m7_is_impossible_prob"] > m7_threshold
-            df.loc[blocked, "fusion_score"] = -999.0
-            breakdown["blocked_by_m7"] = int(blocked.sum())
-            if blocked.sum() > 0:
-                logger.info(f"Risk: blocked {blocked.sum():,} rows (M7 impossible > {m7_threshold})")
+        # §9.1 step 5: prob_win + EV
+        df["prob_win"] = np.where(df["gross_edge"] > 0,
+                                  df["model_prob"], 1 - df["model_prob"])
+        df["ev"] = (df["prob_win"] * (1 - df["market_prob"])
+                    - (1 - df["prob_win"]) * df["market_prob"])
 
-        # M5: block no_reprice regime (low expected movement)
-        if "pred_m5_regime_class" in df.columns:
-            block_regimes = self.risk.get("block_regimes", [])
-            if "pred_m5_regime_confidence" in df.columns:
-                high_conf = df["pred_m5_regime_confidence"] > 0.8
-                low_m4 = df.get("pred_m4_prob_positive_prob", 0.5) < 0.5
-                blocked = high_conf & low_m4
-                df.loc[blocked, "fusion_score"] *= 0.5
-                logger.info(f"Risk: reduced score for {blocked.sum():,} low-movement regime rows")
+        # gate signals from the re-spined model zoo (D1)
+        prob_pos = self._col(df, "pred_m4_prob_positive_prob", 0.0)
+        is_imp = self._col(df, "pred_m7_is_impossible_prob", 0.0)
+        is_win = self._col(df, "pred_m6_is_winning_prob", 0.0)
+        pred_ret = self._col(df, "pred_m3_return_2h", np.nan)
+        ret_sign = self._col(df, "pred_m8_return_sign_class", 0.0)
+        hours_res = self._col(df, "hours_to_resolve", np.nan)
+        regime = (df["pred_m5_regime_class"].astype(str)
+                  if "pred_m5_regime_class" in df.columns
+                  else pd.Series("", index=df.index))
+        df["predicted_return_2h"] = pred_ret
+        df["prob_positive"] = prob_pos
+        df["regime"] = regime
+        df["is_winning"] = is_win
+        df["is_impossible"] = is_imp
 
-        # Standard filters
-        max_spread = self.risk.get("max_spread_pct", 0.15)
-        min_depth = self.risk.get("min_depth", 100)
+        # §11.1 Five Guards + §9.1 step 7 (each counted independently)
+        g_dir = df["gross_edge"] > 0                                  # must be underpriced
+        g_edge = df["net_edge"] > self.min_net_edge                   # Edge Guard
+        g_conf = (prob_pos > self.prob_pos_min) & (regime != "reverse")  # Confidence Guard
+        g_regime = regime.isin(self.regime_allowed)                   # §9.1 step 7
+        g_liq = ((bid_depth > self.min_bid_depth)
+                 & (ask_depth > self.min_ask_depth)
+                 & (df["spread_pct"] < self.max_spread_pct))          # Liquidity Guard
+        g_slip = df["slippage_estimate"] < self.slippage_max
+        g_time = hours_res > self.min_hours_to_resolve                # Time Guard
+        g_imp = is_imp <= self.is_impossible_block                    # Hermes block
+        # doc l.762: magnitude says strongly up but sign model says down
+        g_conflict = ~((pred_ret > self.return_conflict_hi) & (ret_sign == -1))
 
-        df["spread_pct"] = (df["best_ask"] - df["best_bid"]) / ((df["best_bid"] + df["best_ask"]) / 2.0)
-        total_depth = df.get("bid_depth", 0).fillna(0) + df.get("ask_depth", 0).fillna(0)
+        tradeable = (g_dir & g_edge & g_conf & g_regime & g_liq
+                     & g_slip & g_time & g_imp & g_conflict)
 
-        bad_spread = df["spread_pct"] > max_spread
-        bad_depth = total_depth < min_depth
-        df.loc[bad_spread | bad_depth, "fusion_score"] = -999.0
+        # §11.2 fractional Kelly (risk-cap term skipped — no risk model)
+        pw = df["prob_win"].clip(1e-6, 1 - 1e-6)
+        b = (df["net_edge"] / (1 - pw)).replace([np.inf, -np.inf], np.nan)
+        kelly = (pw * b - (1 - pw)) / b
+        size_frac = (kelly * self.kelly_fraction).clip(lower=0.0,
+                                                       upper=self.kelly_cap)
+        kelly_ok = kelly > 0                                          # §11.2 kelly<=0 → no trade
+        tradeable = tradeable & kelly_ok
+        df["size_usd"] = np.where(tradeable,
+                                  size_frac * self.bankroll_usd, 0.0)
 
-        breakdown["blocked_by_spread_depth"] = int((bad_spread | bad_depth).sum())
-        if (bad_spread | bad_depth).sum() > 0:
-            logger.info(f"Risk: filtered {(bad_spread | bad_depth).sum():,} rows (spread>{max_spread} or depth<{min_depth})")
+        # EXTENDED vs TIME_BOXED (§9.1 step 7 / §11.3)
+        ext = (tradeable & self.extended_hold
+               & (is_win > self.extended_win_thr) & (hours_res > 6))
+        df["strategy"] = np.where(ext, "EXTENDED_HOLD", "TIME_BOXED")
+        df["hold_hours"] = np.where(
+            ext, np.minimum(self.extended_max_hours, hours_res.fillna(0)),
+            self.default_hold_hours)
+        df["signal"] = np.where(tradeable, "BUY_YES", "NO_TRADE")
 
-        return df, breakdown
+        # §9.2 execution columns
+        df["entry_price"] = ba
+        df["exit_price"] = bb
+        df["stop_loss"] = df["entry_price"] * 0.85                    # §11.3 Hard Stop
+        df["trailing_stop"] = np.where(ext, 0.15, np.nan)             # §11.3
+
+        # breakdown (guard funnel — independent counts)
+        bd["gross_edge_gt0"] = int(g_dir.sum())
+        bd["fail_edge_guard"] = int((~g_edge).sum())
+        bd["fail_confidence_guard"] = int((~g_conf).sum())
+        bd["fail_regime_gate"] = int((~g_regime).sum())
+        bd["fail_liquidity_guard"] = int((~g_liq).sum())
+        bd["fail_slippage"] = int((~g_slip).sum())
+        bd["fail_time_guard"] = int((~g_time).sum())
+        bd["blocked_is_impossible"] = int((~g_imp).sum())
+        bd["fail_return_conflict"] = int((~g_conflict).sum())
+        bd["fail_kelly_nonpositive"] = int((~kelly_ok).sum())
+        bd["final_buy_yes"] = int((df["signal"] == "BUY_YES").sum())
+        bd["final_no_trade"] = int(n - bd["final_buy_yes"])
+        bd["min_net_edge"] = self.min_net_edge
+        self._last_breakdown = bd
+        self._log_breakdown(bd)
+        return df
+
+    def _log_breakdown(self, bd: Dict) -> None:
+        for line in [
+            "Signal Breakdown (EEE net-edge / Kelly):",
+            f"  Total rows evaluated:        {bd['total_rows']:,}",
+            f"  gross_edge > 0 (underpriced):{bd['gross_edge_gt0']:,}",
+            f"  fail Edge Guard (net_edge):  {bd['fail_edge_guard']:,}",
+            f"  fail Confidence Guard:       {bd['fail_confidence_guard']:,}",
+            f"  fail Regime gate:            {bd['fail_regime_gate']:,}",
+            f"  fail Liquidity Guard:        {bd['fail_liquidity_guard']:,}",
+            f"  fail slippage / time:        {bd['fail_slippage']:,} / {bd['fail_time_guard']:,}",
+            f"  blocked is_impossible:       {bd['blocked_is_impossible']:,}",
+            f"  fail return-sign conflict:   {bd['fail_return_conflict']:,}",
+            f"  Kelly <= 0 (no edge):        {bd['fail_kelly_nonpositive']:,}",
+            f"  >>> Final BUY_YES:           {bd['final_buy_yes']:,}",
+            f"      Final NO_TRADE:          {bd['final_no_trade']:,}",
+        ]:
+            logger.info(line)
 
     def generate_decisions(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Generate final decision DataFrame with required columns."""
+        """BUY_YES rows with the §9.2 schema + columns the backtest needs."""
         df = self.fuse(df)
-        decisions = df[df["signal"] == "BUY_YES"].copy()
+        out = df[df["signal"] == "BUY_YES"].copy()
 
-        # Select output columns
-        out_cols = [
-            "timestamp", "city", "bin", "market_prob", "m1_model_prob",
-            "m1_edge", "fusion_score", "signal",
+        schema = [  # EEE §9.2
+            "timestamp", "city", "bin", "market_prob", "model_prob",
+            "gross_edge", "net_edge", "predicted_return_2h", "prob_positive",
+            "regime", "is_winning", "is_impossible", "ev", "prob_win",
+            "signal", "strategy", "size_usd", "hold_hours",
+            "entry_price", "exit_price", "stop_loss", "trailing_stop",
         ]
-        # Add prediction columns for audit
+        # columns the backtest engine consumes (engine.py:48-51,66,76,106)
+        bt_needed = [
+            "best_bid", "best_ask", "bid_depth", "ask_depth", "spread_pct",
+            "label_realized_return_2h", "pred_m7_is_impossible_prob",
+        ]
         pred_cols = [c for c in df.columns if c.startswith("pred_")]
-        out_cols.extend(pred_cols)
-
-        # Ensure all exist
-        for c in out_cols:
-            if c not in decisions.columns:
-                decisions[c] = np.nan
-
-        return decisions[out_cols]
+        cols = schema + [c for c in bt_needed if c not in schema] + pred_cols
+        for c in cols:
+            if c not in out.columns:
+                out[c] = np.nan
+        # de-dup preserving order
+        seen, ordered = set(), []
+        for c in cols:
+            if c not in seen:
+                seen.add(c)
+                ordered.append(c)
+        return out[ordered]
 
     def get_last_breakdown(self) -> Dict:
-        """Return the signal breakdown from the last fuse() call."""
         return getattr(self, "_last_breakdown", {})
