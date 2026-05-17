@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pandas as pd
 
 from dashbox_ml.inference import MultiModelInference, FusionEngine
+from dashbox_ml.training.model_guard import check_registry_health
 from dashbox_ml.utils.config import load_config
 
 
@@ -56,6 +57,14 @@ def main():
         )
         decisions = engine.generate_decisions(df)
     else:
+        # D8: refuse / loud-warn BEFORE loading stale or inconsistent
+        # models (the 2026-05-17 trap: inference silently runs old models
+        # on new data after a skipped/failed training run).
+        strict = bool(config.get("inference", {}).get("strict_registry", False))
+        check_registry_health(
+            registry_path, models_dir,
+            data_ref_path=featured_path, strict=strict)
+
         # Multi-model fusion mode
         logger.info(f"Loading models from registry: {registry_path}")
         multi = MultiModelInference(str(registry_path), str(models_dir))

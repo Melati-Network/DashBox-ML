@@ -130,7 +130,22 @@ ingestion. The synced/archived `data/raw/taipei.db` is corrupt.
 `.recover`); confirm aligner + ingestion succeed; document in
 `WEEKLY_MAINTENANCE.md` how to detect/repair a corrupt city DB.
 
-## D8 — Stale-model / registry hardening 🔴
+## D8 — Stale-model / registry hardening 🟢 (2026-05-17)
+
+**RESOLVED.** New `dashbox_ml/training/model_guard.py`:
+(a) `snapshot_models()` copies `models/<baseline_dir>/*` →
+`models/_snapshots/<dir>_<utc>/` with bounded retention, called in
+`scripts/run_training.py` **before** `MultiTrainer` overwrites anything
+(atomic — snapshot taken before any mutation, so a failed/partial run
+is revertible); (b) `check_registry_health()` runs in
+`scripts/run_inference.py` before models load — **hard-refuses** on
+missing/unreadable/no-active registry or a missing active artifact, and
+flags (loud-warn, or refuse when `inference.strict_registry: true`) a
+model OLDER than the featured data (the 2026-05-17 stale trap) or an
+artifact newer than the registry (inconsistent). Config:
+`training.snapshot_retain: 5`, `inference.strict_registry: false`.
+Verified: `tests/test_d8_model_guard.py` 8/8 + D10 still 6/6 (14 passed,
+~8 s); scripts syntax/import-checked. Original analysis kept for context.
 
 **What.** A failed training run leaves the previous `models/baseline_v1/*`
 and `registry.json` in place; inference then silently runs **stale**

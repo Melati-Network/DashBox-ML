@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pandas as pd
 
 from dashbox_ml.training import MultiTrainer, ModelRegistry
+from dashbox_ml.training.model_guard import snapshot_models
 from dashbox_ml.utils.config import load_config
 
 
@@ -36,6 +37,11 @@ def main():
     # Calculate data span for guard logic
     n_days = (df["timestamp"].max() - df["timestamp"].min()).days
     logger.info(f"Data span: {n_days} days")
+
+    # D8: snapshot existing models BEFORE training overwrites them, so a
+    # failed/partial run is revertible (atomic — taken before any mutation).
+    retain = config.get("training", {}).get("snapshot_retain", 5)
+    snapshot_models(models_dir, retain=retain)
 
     multi = MultiTrainer(config.to_dict())
     manifest = multi.train_all(df)

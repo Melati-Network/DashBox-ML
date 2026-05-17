@@ -208,6 +208,11 @@ training:
   # Random seed
   seed: 42
 
+  # D8: snapshot models/<baseline_dir>/* to models/_snapshots/ BEFORE a
+  # training run overwrites them (so a failed/partial run is revertible);
+  # keep this many newest snapshots.
+  snapshot_retain: 5
+
   # Group-disjoint split (audit 2026-05-17 §7). Markets (city|target_date)
   # must never straddle train/test: is_winning/is_impossible/winning_bin/
   # actual_temp are constant within a market, so a bare timestamp split
@@ -238,7 +243,14 @@ inference:
   
   # Gaussian uncertainty proxy for temp → bin prob conversion
   sigma_proxy: "fc_disagreement_plus_half"  # fc_disagreement + 0.5
-  
+
+  # D8 staleness guard: before inference loads models, verify the
+  # registry/artifacts. Hard inconsistencies (missing active artifact,
+  # empty/unreadable registry) ALWAYS refuse. Soft problems (model older
+  # than the featured data; artifact newer than registry) loud-warn by
+  # default; set true to REFUSE on those too.
+  strict_registry: false
+
   # --- D13.5 unit/space contract (decided 2026-05-17) ---
   # Internal edge math (gross_edge, net_edge, ALL cost terms incl. the
   # D14 trading fee = feeRate*p*(1-p)) is in PRICE-POINT space: USDC per
