@@ -229,6 +229,49 @@ remain open:
    sign-conflict veto is applied, but m3 magnitude is not yet a primary
    sizing input (subsumed by D6: needs a trustworthy m3 first).
 
+## D13 — Strategy intent vs implementation (capture before data grows) 🔴
+
+Recorded so the trading thesis is not lost while we wait for data (D6).
+The **core PnL concept is correct and already implemented**: profit from
+*pre-resolution repricing* within ~2 h driven by forecast-edge vs market
+price (`net_edge`, exit time-boxed) — the bin need NOT win; being
+less-wrong than the market and the market correcting toward us is what
+pays. The pieces below are intended behaviour that the current code does
+NOT do (or only does implicitly) and must not be forgotten:
+
+1. **Bin focusing is continuous, not a hard 5-bin lock.** Today every
+   bin is scored independently each tick; focusing emerges from
+   `model_prob = norm.cdf((pred_tmax − bin)/sigma)` + edge + guards, and
+   re-scores as the forecast updates. Optional future knob: a forecast
+   window (±k bins, k from `sigma`/forecast error) to cut noise/compute —
+   but it must not blind us to mispriced far bins (EEE §9.3). Decide if
+   this is worth a config gate after D6.
+2. **Timing intelligence is learned, not engineered.** "Market gets busy
+   < n h before peak", "impossible bins resolve < n h before peak",
+   "enter only near the peak" — the doc supports this via regime,
+   `hours_to_resolve`, `fc_peak_hour`, m7 is_impossible, behavioural
+   features, but the model can only LEARN it with enough calendar data
+   (D6). Until then it is NOT guaranteed; do not assume the model times
+   entries. Revisit/validate this explicitly at the ~30-day and
+   ~80–90-day checkpoints.
+3. **Basket / distribution play (long winner YES + NO/short the rest)**
+   — the user's intended structure. NOT built: Phase-1 is long-YES,
+   single-bin only. This is the same scope as **D12.4** (BUY_NO/short +
+   cross-bin arbitrage, EEE §9.3). Keep the basket framing on record:
+   it expresses a *distribution-collapse* bet, distinct from the
+   per-bin edge loop; design it as a portfolio layer on top of the
+   per-bin `net_edge`, not a replacement.
+4. **"Winning" vs "repricing" must stay explicit** in docs/UX: signals
+   are mispricing bets exited before resolution, not bin-win bets.
+   Guard against future code/feature work that quietly optimises for
+   resolution outcome (that path is exactly the leakage we removed).
+
+**Acceptance.** When D6 data exists: (a) validate that timing behaviour
+(point 2) actually emerges (regime/`hours_to_resolve` carry signal on a
+group-disjoint holdout); (b) prototype the basket/distribution layer
+(point 3) on top of D2's `net_edge`; (c) decide the forecast-window
+knob (point 1). Until then this item only *preserves intent*.
+
 ---
 
 ## Done / implemented (kept for traceability)
