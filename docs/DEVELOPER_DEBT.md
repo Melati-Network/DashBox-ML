@@ -782,6 +782,12 @@ permanently-red tests in `main`. Calendar-decoupled (not D6-gated).
 
 ## D17 — Collector-health gaps + misplaced audit doc 🟡 (2026-05-18)
 
+> ⚠️ **Known over-flag — see [D19].** Both STALE_COLLECTOR rules below
+> currently FAIL legitimately-no-market cities (which are benign — the
+> collector correctly stops weather with no market; Atlanta/lagos
+> evidence). The conjunction-guard fix is tracked as **D19**; treat
+> D17's `STALE_COLLECTOR` as provisional until D19 lands.
+
 **DETECTOR BUILT — two complementary STALE_COLLECTOR rules; remaining =
 a VPS restart + post-D6 fine-calibration.** `analyze_ingestion` now
 flags `STALE_COLLECTOR` (+ `[FAIL]` GATE footer), keyed on obs/forecast
@@ -955,6 +961,54 @@ one-hot; `obs_valid_time`-based recency. Group-disjoint eval
 (scalars) + **D15** (NO/midday/terminal) + **D12.4** (NO spine);
 governed by **D4** (firewall) and **D6** (no value before it); informs
 **D3** (same features in the RR path).
+
+## D19 — D17 `STALE_COLLECTOR` over-flags legitimately-no-market cities 🔴 (surfaced 2026-05-18)
+
+**Self-correction of work committed THIS session (`f73d228`).** The
+D17 detector — both rules: rule 1 never-redeployed (`obs_valid_time`
+**and** `forecast_content_hash` all-zero) and rule 2 cross-city recency
+(`apply_recency_stale`) — flags a city `STALE_COLLECTOR` ⇒ **GATE
+FAIL** whenever its weather is stale. But the **collector intentionally
+stops weather when a city has no Polymarket market** (collector
+`DEVELOPER_DEBT.md` C1 — WITHDRAWN: design is *correct*; no market ⇒ no
+ticks ⇒ no training rows ⇒ nothing lost; auto-recovers — **Atlanta**
+empirically recovered when a market reappeared; **lagos** is stale only
+because it genuinely has no market). So a stale-but-no-market city is
+**benign `MARKET_GAP`, not a dead collector** — yet D17 currently
+FAILs it. That is exactly the over-aggression D17 was created to avoid,
+re-introduced by the recency rule.
+
+**Evidence.** Current GATE on the synced data: `{OK:44,
+STALE_COLLECTOR:7}` flagging atlanta, buenos-aires, lagos, miami, nyc,
+sao-paulo, toronto — **all of which are stale because they have no
+market right now** (user-confirmed; Atlanta-precedent) → they should be
+`MARKET_GAP`/OK, **not** a GATE-failing `STALE_COLLECTOR`.
+
+**Why it matters.** False GATE failures on normal no-market periods
+(every diurnal gap; the rumored 18–19 May no-market stretch) erode the
+GATE's trust and would block the weekly flow for non-problems —
+precisely the failure mode D17 set out to fix.
+
+**Fix (design only — implement on explicit command).** Add a
+**conjunction guard** to *both* D17 rules: flag `STALE_COLLECTOR`
+**only if** weather is stale **AND** the city shows an active market /
+recent ticks in the same window (the gate *should* have run weather but
+didn't ⇒ genuine fault, e.g. a live Open-Meteo 429 or fetch crash).
+Otherwise ⇒ benign `MARKET_GAP`. Recommended local-data signal for
+"market/ticks present": the city's `MAX(tick.timestamp)` **not**
+lagging the cohort materially (ticks recent ⇒ a market is/was active),
+optionally corroborated by a recent `market_info.target_date`. Use the
+**single shared definition** with collector **C5** so the collector
+monitor and the ML GATE never disagree. Conjunction logic is
+calendar-decoupled to build; only the lag threshold is post-D6
+calibration.
+
+**Acceptance.** No-market cities never FAIL the GATE for staleness
+(→ `MARKET_GAP`); a city with recent ticks **and** stale weather is
+still `STALE_COLLECTOR`; deterministic tests updated (incl. the
+no-market-benign and market-present-fault cases); full suite green.
+Corrects D17 (`f73d228`); cross-refs collector `C1`(⚪)/`C5`/`X1`;
+gated by **D6** only for fine threshold calibration.
 
 ---
 
