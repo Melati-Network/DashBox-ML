@@ -155,7 +155,7 @@ real slippage; D1–D15 Acceptances closeable.
 | D6 | 4 | **yes (pure)** | 🔴 |
 | D12.1/.2/.3/.5 | 4 | yes | 🔴 |
 | D13.1–.4 | 4 | yes | 🔴 |
-| **D16** (per-city path / red tests) | post-audit | no | 🔴 surfaced 2026-05-18 — decide retire-vs-fix |
+| **D16** (per-city path / red tests) | post-audit | no | 🟢 done 2026-05-18 — FIX (not retire); suite 103/103 |
 | **D17** (collector-health + orphan doc) | post-audit | no | 🔴 surfaced 2026-05-18 — GATE detector + lagos/chicago |
 
 > D16/D17 surfaced by the 2026-05-18 doc audit, NOT regressions of it

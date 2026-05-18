@@ -166,14 +166,13 @@ def test_city_trainer_deterministic():
             with open(model_file2, "rb") as f:
                 m2 = pickle.load(f)
 
-            # Select features (same logic as Trainer)
-            exclude = ["timestamp", "city", "market_type", "target_date",
-                       "label_", "resolved_actual_temp_c",
-                       "best_bid", "best_ask", "bid_depth", "ask_depth"]
-            numeric_cols = df.select_dtypes(include=[np.number]).columns
-            features = [c for c in numeric_cols if not any(p in c for p in exclude)
-                        and c != "label_actual_temp_c"]
-            X = df[features].fillna(0)
+            # Use each model's OWN trained feature list (the single
+            # source of truth) instead of re-deriving with a hardcoded
+            # exclude list that drifted from feature_policy (D4) — that
+            # drift caused the 73/74 mismatch (DEVELOPER_DEBT.md D16).
+            assert m1.feature_name() == m2.feature_name()
+            feats = m1.feature_name()
+            X = df.reindex(columns=feats).fillna(0)
 
             preds1 = m1.predict(X, num_iteration=m1.best_iteration)
             preds2 = m2.predict(X, num_iteration=m2.best_iteration)

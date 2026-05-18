@@ -74,10 +74,13 @@ def test_city_inference_engine_smoke():
         pred_df = engine.predict(df.head(20))
         assert any(c.startswith("pred_") for c in pred_df.columns)
 
-        # Fuse
+        # Fuse — post-D2/D13.5 EEE contract. The heuristic `fusion_score`
+        # was removed by D2 (net_edge/EV/Kelly); this test asserted the
+        # obsolete column (DEVELOPER_DEBT.md D16). CityInferenceEngine.fuse
+        # delegates to the global FusionEngine, so the schema is the same.
         fused = engine.fuse(pred_df)
-        assert "fusion_score" in fused.columns
-        assert "signal" in fused.columns
+        for c in ("signal", "net_edge", "net_return", "model_prob"):
+            assert c in fused.columns, f"missing post-D2 column {c}"
 
 
 def test_city_inference_vs_old_multimodel():

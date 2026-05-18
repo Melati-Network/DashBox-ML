@@ -721,7 +721,25 @@ unblocks **D12.4** (BUY_NO) measurement, feeds **D11** (book/slippage),
 needs the same care as the leakage audit; gated by **D6** for
 significance, and **D7** (taipei corrupt DB excluded).
 
-## D16 — Per-city path broken; its tests encode a removed contract 🔴 (surfaced 2026-05-18)
+## D16 — Per-city path tests encoded removed contracts 🟢 (2026-05-18)
+
+**RESOLVED — decision was FIX, not retire.** Investigation showed the
+per-city subsystem is a real, mostly-green Phase 4/5 path
+(DuckDB→CityFeatureEngine→CityLabelGenerator→CityTrainer→
+MultiCityOrchestrator→CityInferenceEngine→InferenceDispatcher) used by
+the weekly DuckDB-accumulator runbook (`WEEKLY_MAINTENANCE.md`); 16/18
+per-city tests already passed. Retiring it would have been wrong. The
+**code was correct; the 2 tests were stale**: (1)
+`test_city_inference_engine_smoke` asserted `fusion_score` — a column
+**D2 removed**; `CityInferenceEngine.fuse` delegates to the global
+post-D2 `FusionEngine`, so it emits `signal/net_edge/net_return/
+model_prob` (asserted now). (2) `test_city_trainer_deterministic`
+re-derived features with a **hardcoded exclude list that drifted from
+the D4 `feature_policy`** (the 73-vs-74 mismatch) → now uses each
+model's own `Booster.feature_name()` (single source of truth). Same
+class as the D14 test_backtest legacy-gate fix. **Full suite now
+103 passed, 0 failed, 0 skipped** (was 101+2fail). Per-city subsystem
+NOT retired (it is live). Original analysis kept below.
 
 **Surfaced by the doc audit, NOT a regression of it.** Two tests fail
 **identically at `87ea1c2`** (before any of this session's doc work)
