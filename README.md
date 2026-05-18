@@ -206,9 +206,22 @@ remain are tracked with evidence in
 
 ## Project Docs
 
-Version-controlled (canonical reference): `docs/Edge_Extraction_Engine_Technical_Documentation_v1.2.md`,
-`docs/ARCHITECTURE_v*.md`, `docs/ROLE_*.md`, `docs/WEEKLY_REPORT_TEMPLATE.md`,
-[`docs/WEEKLY_MAINTENANCE.md`](docs/WEEKLY_MAINTENANCE.md), `README.md`, `WORKLOG.md`.
+One authoritative home per topic (no duplication, no stale "canonical"):
+
+| Topic | Doc |
+|---|---|
+| As-built architecture & decision engine | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
+| Deferred work — what & why, evidence | [`docs/DEVELOPER_DEBT.md`](docs/DEVELOPER_DEBT.md) |
+| Order, phases, dates, live status | [`docs/DEVELOPER_DEBT_PLAN.md`](docs/DEVELOPER_DEBT_PLAN.md) |
+| Strategy north-star (conceptual only) | [`docs/EEE_v1.3.md`](docs/EEE_v1.3.md) |
+| Operations runbook | [`docs/WEEKLY_MAINTENANCE.md`](docs/WEEKLY_MAINTENANCE.md) |
+| Agent roles / process | `docs/ROLE_*.md`, `AGENTS.md` |
+| Weekly report template | `docs/WEEKLY_REPORT_TEMPLATE.md` |
+| Historical change log | `WORKLOG.md` |
+
+`ARCHITECTURE_v1.0/v1.2.md` and the old EEE v1.2 are **retired** to
+`docs/archive/` (superseded; in git history) — they described a
+pre-audit system and must not be used.
 
 > 🧾 **Known deferred work / strategy gaps** (re-spine to return target,
 > EV/Kelly fusion, data-sufficiency, corrupt taipei, etc.) are tracked with
