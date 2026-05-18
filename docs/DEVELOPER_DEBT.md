@@ -820,6 +820,59 @@ distinctly; the orphan doc is relocated/retired; lagos & chicago
 resolved or explicitly tracked. Calendar-decoupled (collector-side;
 overlaps the D7 maintainer-action class).
 
+## D18 — Wire derived signals into the TRAINING feature set 🔴 (surfaced 2026-05-18)
+
+**Closes a real tracking-gap, not a code regression.** The 2026-05-18
+feature-coverage audit (with evidence) showed that the "done" debts
+built **standalone data products**, NOT model inputs: the training
+pipeline `aligner → labels → FeatureFactory → trainer` has **zero**
+references to `data/orderbook_features/*` (D11) or
+`data/clean_markets/*` (D15) — verified by grep; the only `bids_json/
+asks_json` mention in `trainer.py` is in `exclude_patterns` (banned).
+So the model still learns from **0** of the deepest collected signals.
+Each piece below is individually tracked, but **no item states "feed
+it to the model"**, which made "the debt is done" misleading:
+
+1. **L2 microstructure scalars (from D11)** — `microprice`,
+   `slip_buy/sell_$N`, `depth_*`, `imbalance_*`, `size_to_move_*` exist
+   in `data/orderbook_features/*.parquet` but never reach `featured_*`/
+   the model. D11's acceptance routed slippage to the *cost / net_edge*
+   path (D14/D2), **not** the training feature matrix — that wiring was
+   never tracked. (Allowed for return/microstructure models; must stay
+   price-firewalled off the outcome models per **D4**.)
+2. **Midday / impossible-elimination timing (from D15)** — the aligner
+   reads `midday_resolutions` but **never joins it** (only
+   `resolutions` at Step 6), so the early-elimination timing signal is
+   invisible to training. D15 built this only for the measurement/RR
+   path (D3), not as a feature.
+3. **NO-side series** — the per-bin NO book as model input. This is the
+   training-pipeline half of **D12.4** (which currently tracks only
+   measurement-unblocked + the aligner-spine deferral); restate the
+   feature-wiring explicitly here so it is not lost.
+4. **`obs_source` and `obs_valid_time`** — collected and carried to the
+   aligned frame, then dropped (`obs_source` via `exclude_patterns`;
+   `obs_valid_time` never featurised — only collection-time
+   `obs_lag_minutes` is used). NOAA vs Open-Meteo have very different
+   lag regimes (the retired `AUDIT_REPORT_EDGE_v2` recommended an
+   `obs_source` one-hot); currently underused. Not tracked anywhere.
+
+**Why deferred is CORRECT (not a defect to rush).** Adding feature
+breadth on < D6 data is an overfit/zero-validated-value move (audit
+standing rule). D18 deliberately stays 🔴 until **D6**; the point is
+*honest tracking*, so "done debts" are not mistaken for "the model
+uses everything".
+
+**Acceptance.** Post-D6: a documented, leak-/firewall-safe feature
+contract (extends **D4** `feature_policy`) that brings (1)–(4) into the
+training matrix for the eligible model roles only — L2 scalars &
+NO-derived & midday-timing as features for return/microstructure
+models, never the price-exogenous outcome models; `obs_source`
+one-hot; `obs_valid_time`-based recency. Group-disjoint eval
+(audit §7) + D10 invariant updated. Cross-refs: consumes **D11**
+(scalars) + **D15** (NO/midday/terminal) + **D12.4** (NO spine);
+governed by **D4** (firewall) and **D6** (no value before it); informs
+**D3** (same features in the RR path).
+
 ---
 
 ## Done / implemented (kept for traceability)
