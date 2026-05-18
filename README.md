@@ -31,19 +31,16 @@ the data GATE — follow **[`docs/WEEKLY_MAINTENANCE.md`](docs/WEEKLY_MAINTENANC
 (delta sync → `analyze_ingestion.py` GATE → DuckDB ingest). Do not train
 on data that failed the GATE.
 
-### Step 1 — Back up the previous models (training is destructive)
+### Step 1 — Model snapshot is now automatic (D8)
 
-`run_training.py` **overwrites** `models/baseline_v1/` (every `*.pkl`,
-`*_label_encoder.pkl`, `*_feature_importance.csv`, `registry.json`) in
-place — there is no built-in versioning. Snapshot first so you can revert:
-
-```powershell
-$ts = Get-Date -Format "yyyyMMdd_HHmmss"
-robocopy D:\DashBox-ML\models\baseline_v1 "D:\dashbox_backups\models\$ts" /MIR /R:1 /W:1
-```
-
-Revert = copy that folder back over `models\baseline_v1`. (Reverting only
-restores artifacts; it does not undo a code change.)
+`run_training.py` snapshots `models/<baseline_dir>/` to
+`models/_snapshots/<dir>_<utc>/` **before** it overwrites anything
+(atomic — a failed/partial run is revertible), keeping
+`training.snapshot_retain` newest. Inference refuses or loudly warns on
+a stale/inconsistent registry (`check_registry_health`;
+`inference.strict_registry`). No manual `robocopy` needed. See
+`docs/DEVELOPER_DEBT.md` D8. (Reverting artifacts does not undo a code
+change — use git for that.)
 
 ### Step 2 — Run the pipeline
 
@@ -53,10 +50,12 @@ python run_pipeline.py --stage all
 #   run_aligner → run_labels → run_features → run_training → run_inference → run_backtest
 ```
 
-Watch the training log: it must end with `Trained 7/7 models
-successfully`. Each model logs `dropped post-resolution leak columns
-['actual_temp_c', 'winning_bin']` — that line **must appear** (it is the
-leak guard working). If a `Label-leak columns reached feature set`
+Watch the training log: it must end with `Trained N/N models
+successfully` where N = the count of **enabled** models (m2 is retired
+by default — D9; m3 trains only at ≥15 days data). Each
+price-exogenous model logs that it dropped the leak/price columns —
+the single-source policy is `dashbox_ml/training/feature_policy.py`
+(D4). If a `Banned (leak/price) columns reached feature set`
 `RuntimeError` appears, stop and investigate — never ship that model.
 
 ### Step 3 — Sanity-read the metrics (the real GATE)
@@ -86,15 +85,17 @@ model has passed Step 3 on a sufficient span.
 
 `label_is_winning` / `label_is_impossible` / `winning_bin` /
 `actual_temp_c` are per-`(city,target_date)` market outcomes. The
-train/test split is now **group-disjoint by default** (`training.group_split`,
-split by market not row timestamp + resolution-ordered) — this removed the
-proven leakage (m6 test AUC 0.94→0.73, m7 0.89→0.62 once markets are held
-out; audit §7, REMEDIATED). Two items remain **OPEN**: (1) trustworthy
-numbers still need ≥ ~80 days of data (1.7 d cannot validate anything);
-(2) *methodology* — predicting `is_winning`/`is_impossible` from the
-contract's own price is structurally circular for an edge engine; the EEE
-target should be return/mispricing vs price, a strategy decision not yet
-taken.
+train/test split is **group-disjoint by default** (`training.group_split`
+— split by market, resolution-ordered) which removed the proven market
+leakage (audit §7, REMEDIATED). The methodology gap is also closed:
+the spine is now return/mispricing vs price with an EV/Kelly decision
+(D1/D2), price-feature firewall (D4), and a model↔market-price
+circularity guard (D5/D13.5/D14). **The single remaining hard
+constraint is data:** no metric is trustworthy until **D6** (≥ ~80
+days; ~2026-08-03). Full open/closed status with evidence lives in
+**[`docs/DEVELOPER_DEBT.md`](docs/DEVELOPER_DEBT.md)** /
+**[`docs/DEVELOPER_DEBT_PLAN.md`](docs/DEVELOPER_DEBT_PLAN.md)** — read
+it before trusting any output.
 
 ## Operations — VPS Data Sync & Ingestion
 
@@ -158,23 +159,24 @@ and a documented header.
 
 | Stage | Input | Output |
 |-------|-------|--------|
-| Align | `D:/dashbox/data/*.db` | `data/aligned/aligned_snapshots.parquet` |
+| Align | `data/raw/*.db` | `data/aligned/aligned_snapshots.parquet` |
 | Labels | `data/aligned/*.parquet` | `data/labels/labels.parquet` |
 | Features | `data/labels/*.parquet` | `data/featured/featured_v1.parquet` |
 | Training | `data/featured/*.parquet` | `models/baseline_v1/*.pkl` |
 | Inference | `data/featured/*.parquet` + model | `data/decisions/decisions_v1.parquet` |
 | Backtest | `data/decisions/*.parquet` | `data/backtest/backtest_v1.parquet` + `.json` |
 
-## Current Status
+## Status
 
-- **Data**: ~2 days (May 13–14, 2026), 20,868 aligned rows after filtering
-- **Model**: M1 Temperature Regression (LightGBM)
-  - Test RMSE: ~1.07°C
-  - Test MAE: ~0.71°C
-- **Backtest**: Slightly unprofitable on out-of-sample data (expected with 2-day dataset)
-  - Winrate: 46%
-  - Avg Return: -3.9%
-  - Sharpe: -0.70
+Codebase work for the debt plan **Phases 0–3 is complete** (decision
+engine re-spine, EV/Kelly, group-disjoint split, price firewall,
+venue-correct cost model, clean datasets, RR backtest, registry/leak
+guards). **Nothing is performance-validated** — by design no metric or
+PnL is trusted until **D6** (≥ ~80 days of collected data; ≈ 2026-08-03).
+Any number produced before then is plumbing only, never performance.
+
+Live, evidence-backed status per phase/item:
+**[`docs/DEVELOPER_DEBT_PLAN.md`](docs/DEVELOPER_DEBT_PLAN.md)**.
 
 ## Notebooks
 
@@ -182,11 +184,25 @@ and a documented header.
 - `notebooks/02_feature_analysis.ipynb` — Feature importance & correlations
 - `notebooks/03_backtest_results.ipynb` — PnL curves & per-city breakdown
 
-## Known Limitations (Phase 1)
+## Known Limitations / Real Constraints
 
-- **Rolling windows are count-based**, not time-based. `window="1h"` means ~10 observations, not 60 minutes. This means the effective time window varies by city liquidity. Will be fixed in Phase 2 with `pd.Grouper(freq="1H")`.
-- **Time split is by row count**, not by calendar date. Acceptable for <7 days of data. Will switch to walk-forward CV when data reaches 15+ days.
-- **Median imputation** is computed per-split (train median for train, test median for test). In Phase 2, will use a proper `fit`/`transform` imputation pipeline.
+The three former Phase-1 limitations (count-based rolling, row-count
+split, per-split imputation) are **FIXED** and regression-guarded in
+`tests/test_pipeline.py` (time-based rolling, group-disjoint
+timestamp split, train-only imputation). The constraints that actually
+remain are tracked with evidence in
+**[`docs/DEVELOPER_DEBT.md`](docs/DEVELOPER_DEBT.md)**:
+
+- **Data sufficiency (D6)** — no metric trustworthy until ≥ ~80 days
+  (≈ 2026-08-03); the single hard gate.
+- **`taipei.db` corrupt (D7, 🟡)** — quarantined; 50/51 cities run;
+  needs a maintainer VPS re-pull (runbook in `WEEKLY_MAINTENANCE.md`).
+- **Live BUY_NO / aligner NO-spine (D12.4)** — measurable now via the
+  clean dataset + RR backtest; the live-pipeline NO grain is a
+  deliberate D6-era change.
+- **Post-D6 calibration** — `min_net_return`/Kelly thresholds and the
+  prob_win/risk models are intentionally uncalibrated until real data
+  (D12/D14 #5, plan Phase 4).
 
 ## Project Docs
 
@@ -205,9 +221,18 @@ Operational/ephemeral docs (audit reports, fix plans, work reports, strategy
 notes) are kept **locally only** under `docs/archive/` (gitignored) — they are
 history/working notes, not part of the shipped repo.
 
-## Next Steps (Phase 2)
+## Next Steps
 
-1. Collect 15–30 days of data
-2. Enable return prediction models (M3–M5)
-3. Add Featuretools auto-generation
-4. Hyperparameter optimization with Optuna
+All calendar-decoupled code work is done. What remains is **calendar-
+gated** and tracked in
+**[`docs/DEVELOPER_DEBT_PLAN.md`](docs/DEVELOPER_DEBT_PLAN.md)**:
+
+- Collector runs 24/7 toward **D6** (≥ ~80 days, ≈ 2026-08-03);
+  ~30-day checkpoint ≈ 2026-06-14.
+- Post-D6: re-run + re-audit on a leak-free walk-forward, then
+  calibrate thresholds / prob_win / risk models on real edge
+  (plan Phase 4 — D12.1/.2/.3/.5, D14 #5, D13.1–.4).
+- Maintainer action: re-pull `taipei.db` (D7).
+
+This README is intentionally numbers-free; do not add metrics/PnL here
+before D6.
