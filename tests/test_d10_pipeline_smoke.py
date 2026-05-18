@@ -43,6 +43,7 @@ from dashbox_ml.aligner.core import Aligner
 from dashbox_ml.labels.generator import LabelGenerator
 from dashbox_ml.features.factory import FeatureFactory
 from dashbox_ml.training.trainer import Trainer, LEAK_COLS, PRICE_FEATURE_COLS
+from dashbox_ml.training.feature_policy import derived_signal_columns
 from dashbox_ml.training.multi_trainer import MultiTrainer
 from dashbox_ml.training.model_registry import ModelRegistry
 from dashbox_ml.inference.multi_model import MultiModelInference
@@ -261,6 +262,14 @@ def test_d10_no_leak_or_price_cols_reach_models(trained, smoke_config):
         # LEAK_COLS must NEVER reach ANY model
         leak = used & LEAK_COLS
         assert not leak, f"{it['model_key']}: LEAK columns used: {leak}"
+        # D18 scaffold must be INERT under the default pipeline: with
+        # derived_signals_enabled=False, NO D18 derived column may reach
+        # ANY model (proves the scaffold cannot silently leak breadth
+        # before D6 — DEVELOPER_DEBT.md D18).
+        d18 = used & derived_signal_columns()
+        assert not d18, (
+            f"{it['model_key']}: D18 derived columns reached the model "
+            f"with the scaffold OFF: {d18}")
         # PRICE_FEATURE_COLS must not reach price-exogenous outcome models
         if it["model_key"] in pe_models or it["model_key"] in target_map:
             price = used & PRICE_FEATURE_COLS

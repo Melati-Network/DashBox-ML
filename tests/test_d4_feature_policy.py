@@ -41,9 +41,20 @@ def test_membership_unchanged_behaviour_preserving():
 
 
 def test_banned_columns_by_role():
+    # Return models: only post-resolution truth is off-limits. D18's
+    # derived-signal groups are all allowed for return → STILL just LEAK.
     assert fp.banned_columns(price_exogenous=False) == fp.LEAK_COLS
+    # Outcome (price-exogenous) models: legacy price firewall PLUS the
+    # D18 market-derived groups (L2 / NO / midday) — obs-provenance is
+    # leak-safe and stays allowed. (DEVELOPER_DEBT.md D4 extended by D18.)
     assert fp.banned_columns(price_exogenous=True) == (
-        fp.LEAK_COLS | fp.PRICE_FEATURE_COLS)
+        fp.LEAK_COLS | fp.PRICE_FEATURE_COLS
+        | fp.derived_signal_columns("l2_microstructure")
+        | fp.derived_signal_columns("no_side")
+        | fp.derived_signal_columns("midday_timing"))
+    obs_prov = fp.derived_signal_columns("obs_provenance")
+    assert not (obs_prov & fp.banned_columns(price_exogenous=True))
+    assert not (obs_prov & fp.banned_columns(price_exogenous=False))
 
 
 def test_assert_no_banned_tripwire():

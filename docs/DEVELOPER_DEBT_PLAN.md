@@ -157,7 +157,7 @@ real slippage; D1–D15 Acceptances closeable.
 | D13.1–.4 | 4 | yes | 🔴 |
 | **D16** (per-city path / red tests) | post-audit | no | 🟢 done 2026-05-18 — FIX (not retire); suite 103/103 |
 | **D17** (collector-health: freshness axis) | post-audit | core done / calibrate D6 | 🟡 2026-05-18 — STALE_COLLECTOR 2 rules (never-redeployed + cross-city recency) built+verified ({OK:44,STALE:7}; 8/8, suite 111) + GATE/runbook reframed; ⚠️ KNOWN OVER-FLAG → D19 (FAILs benign no-market cities; provisional until D19); MARKET_GAP/fine thresholds post-D6 |
-| **D18** (wire derived signals → training features) | post-audit | **value gated by D6** | 🔴 surfaced 2026-05-18 — L2 scalars / midday / NO / obs_source not yet model inputs (build deferred to D6 by design) |
+| **D18** (wire derived signals → training features) | post-audit | scaffold now / **value gated by D6** | 🟡 2026-05-19 — calendar-decoupled scaffold landed: feature_policy D18 firewall groups + `derived_signals.py` gated 1:1 join (default OFF = byte-identical) + config/CLI wiring; 12 D18 tests, D4/D10 updated, suite 122 green. Flag-ON + value claim still D6-gated by design (audit standing rule) |
 | **D19** (D17 over-flag fix: conjunction guard) | post-audit | build now / threshold D6 | 🔴 surfaced 2026-05-18 — D17 STALE_COLLECTOR FAILs benign no-market cities (corrects `f73d228`); fix = flag only if stale ∧ active market/ticks; shared defn with collector C5 |
 
 > D16/D17 surfaced by the 2026-05-18 doc audit, NOT regressions of it

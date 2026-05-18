@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from dashbox_ml.features.factory import FeatureFactory
+from dashbox_ml.features.derived_signals import attach_derived_signals
 from dashbox_ml.utils.config import load_config
 import pandas as pd
 
@@ -38,6 +39,20 @@ def main():
     )
 
     featured_df = factory.transform(labeled_df)
+
+    # D18 scaffold (DEVELOPER_DEBT.md D18). Default OFF → identity:
+    # featured_df is returned untouched (byte-identical to pre-D18). Only
+    # post-D6, with derived_signals_enabled=true, are D11/D15 signals
+    # 1:1-joined on (firewalled per feature_policy).
+    feat_cfg = config.get("features", {})
+    ds_cfg = feat_cfg.get("derived_signals", {}) or {}
+    featured_df = attach_derived_signals(
+        featured_df,
+        enabled=bool(feat_cfg.get("derived_signals_enabled", False)),
+        orderbook_dir=ds_cfg.get("orderbook_dir"),
+        clean_markets_dir=ds_cfg.get("clean_markets_dir"),
+    )
+
     factory.save(featured_df, str(output_path))
 
     print(f"\n[OK] Features complete: {len(featured_df):,} rows x {len(featured_df.columns)} cols -> {output_path}")

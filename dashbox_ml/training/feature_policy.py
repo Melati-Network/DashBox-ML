@@ -24,6 +24,31 @@ Group → allowed roles
 * `contract_price` (PRICE_FEATURE_COLS): the contract's own
   price / microstructure → allowed for **return_microstructure** only;
   banned for **outcome** models.
+
+D18 — derived-signal groups (scaffold; DEVELOPER_DEBT.md D18)
+------------------------------------------------------------
+The deepest collected signals (D11 L2 scalars, D15 NO-side / midday
+timing, observation provenance) reach **0** models today. D18 wires
+them in — but the *breadth itself* is DELIBERATELY gated until **D6**
+(adding feature breadth on < D6 data is overfit / zero validated value;
+audit standing rule). What is locked NOW (calendar-decoupled) is the
+*contract*: which derived columns exist and which model ROLE may
+consume each — declared here so the firewall is correct the instant
+the data is switched on (`features.derived_signals_enabled`, default
+False; join plumbing in `dashbox_ml/features/derived_signals.py`).
+
+* `l2_microstructure` / `no_side` / `midday_timing`: market-derived →
+  **return_microstructure** only (same firewall rationale as
+  `contract_price`: they encode the contract's own price/state, so
+  feeding them to an `outcome` model makes `model_prob` circular).
+* `obs_provenance` (sensor source one-hot + observation recency): a
+  data-quality signal known AT observation time, independent of the
+  contract price and never post-resolution → leak-safe for **every**
+  role (allowed for outcome AND return models).
+
+The D18 column names are STABLE / parameter-independent (the join layer
+renames D11's notional/level-parametric columns to these), so the
+firewall is exact regardless of extractor knobs.
 """
 
 from __future__ import annotations
@@ -57,7 +82,69 @@ FEATURE_GROUPS: Dict[str, Dict] = {
             "best_bid", "best_ask", "bid_depth", "ask_depth",
         },
     },
+    # ── D18 derived-signal contract (gated; see module docstring) ──────
+    "l2_microstructure": {
+        "description": "D18/D11 order-book compact scalars (microprice, "
+                       "walked slippage, depth, imbalance, fill fraction). "
+                       "Contract-state → return_microstructure only.",
+        "allowed_for": {ROLE_RETURN},               # NOT outcome models
+        "columns": {
+            "l2_microprice", "l2_slip_buy", "l2_slip_sell",
+            "l2_buy_filled_frac", "l2_sell_filled_frac",
+            "l2_depth_bid", "l2_depth_ask", "l2_imbalance",
+            "l2_size_to_move_ask", "l2_n_bid_levels", "l2_n_ask_levels",
+        },
+    },
+    "no_side": {
+        "description": "D18/D15 per-bin NO-side series (the aligner keeps "
+                       "only YES; D12.4). Contract price → "
+                       "return_microstructure only.",
+        "allowed_for": {ROLE_RETURN},               # NOT outcome models
+        "columns": {"no_mid", "no_spread", "no_is_dead_quote"},
+    },
+    "midday_timing": {
+        "description": "D18/D15 early-elimination market-state timing "
+                       "(count of OTHER bins eliminated so far in the same "
+                       "market; minutes since first elim). NOT the row's "
+                       "own outcome (that stays post_resolution_truth). "
+                       "Market-state → return_microstructure only.",
+        "allowed_for": {ROLE_RETURN},               # NOT outcome models
+        "columns": {"midday_other_bins_elim",
+                    "midday_minutes_since_first_elim"},
+    },
+    "obs_provenance": {
+        "description": "D18 observation data-quality signal: sensor source "
+                       "(NOAA vs Open-Meteo have different lag regimes) + "
+                       "observation recency. Known at obs time, not "
+                       "post-resolution, no contract price → LEAK-SAFE for "
+                       "every model role.",
+        "allowed_for": {ROLE_OUTCOME, ROLE_RETURN},  # every role
+        "columns": {"obs_src_noaa", "obs_src_openmeteo",
+                    "obs_src_other", "obs_valid_recency_min"},
+    },
 }
+
+# D18 derived-signal column groups (stable names). Single source for the
+# join layer (dashbox_ml/features/derived_signals.py) so the produced
+# columns and the firewall contract above can never disagree.
+DERIVED_SIGNAL_GROUPS: Set[str] = {
+    "l2_microstructure", "no_side", "midday_timing", "obs_provenance",
+}
+
+
+def derived_signal_columns(group: str | None = None) -> Set[str]:
+    """All declared D18 derived-signal column names (optionally one group).
+
+    These are NOT produced unless `features.derived_signals_enabled` is
+    True (D18 — breadth is D6-gated). The names are the authoritative
+    contract the join layer must emit.
+    """
+    if group is not None:
+        return set(FEATURE_GROUPS[group]["columns"])
+    out: Set[str] = set()
+    for g in DERIVED_SIGNAL_GROUPS:
+        out |= set(FEATURE_GROUPS[g]["columns"])
+    return out
 
 # Which model keys are the price-exogenous "outcome" role. Single source
 # for the config default in multi_trainer + docs (D4/D5).

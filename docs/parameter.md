@@ -28,8 +28,8 @@ form the model actually sees.
 |---|---|---|
 | `best_bid`, `best_ask` | ⚠️ indirect | Raw top-of-book is **not** fed directly (noisy, and feeding the contract's own price into an outcome model is *circular* — you'd predict the answer from the price you're trying to beat). Cleaned into `mid_price`, `spread`, `spread_pct`. |
 | `bid_depth`, `ask_depth` | ⚠️ indirect | Not raw; cleaned into `depth_imbalance`, `book_imbalance`, `bid_ask_ratio`, `volume_proxy` (the *shape* of liquidity carries signal, the raw number does not). |
-| `bids_json`, `asks_json` (full L2) | ❌ no | The whole depth ladder per tick × 51 cities × a year = too large for the feature matrix (RAM/cost). It IS valuable (true slippage/microprice) → a memory-bounded scalar extractor exists (**D11**) but is **not yet wired into training** (**D18**). Deferred, not rejected. |
-| `side` | ❌ no | Aligner keeps only `YES` (NO series dropped → **D12.4/D18**); not a feature. |
+| `bids_json`, `asks_json` (full L2) | ⏳ D18-gated | The whole depth ladder per tick × 51 cities × a year = too large raw (RAM/cost). It IS valuable (true slippage/microprice) → a memory-bounded scalar extractor exists (**D11**) and as of 2026-05-19 **D18** declares the `l2_*` contract + a gated 1:1 join (return-models only). **OFF by design until D6** (breadth on thin data overfits) — wired, not rejected. |
+| `side` | ⏳ D18-gated | Aligner keeps only `YES`. D18 declares a `no_side` contract group (`no_mid/no_spread/no_is_dead_quote`, return-models only) with a gated join; **OFF until D6** (the NO spine itself is **D12.4**). Not a feature today. |
 | `token_id`, `bin` | ➖ key | `token_id` = identifier (no signal). `bin` **is** used (the temperature bucket is central). |
 | `timestamp` | ➖ key→derived | Not a feature itself; turned into temporal features (`hour_sin/cos`, `hours_to_resolve`, …) and used to align/split. |
 
@@ -45,8 +45,8 @@ form the model actually sees.
 | `shortwave_radiation` | ✅ yes | `obs_radiation` + `heat_budget_proxy` — direct driver of how high temp climbs. |
 | `precipitation_mm` | ✅ yes | `obs_precipitation` — rain suppresses the peak. |
 | `pressure_msl` | ✅ yes | `obs_pressure` + `pressure_trend_6h` — synoptic context / regime. |
-| `source` | ❌ no | Dropped (`obs_source`). NOAA vs Open-Meteo have **different lag regimes** that could help → tracked **D18**; today the lag is partly captured by `obs_lag_minutes`. |
-| `obs_valid_time` | ❌ no | Not featurised — only *collection-time* lag (`obs_lag_minutes`) is used. The true valid-time could sharpen recency → **D18**. |
+| `source` | ⏳ D18-gated | Dropped today. NOAA vs Open-Meteo have **different lag regimes** → D18 declares `obs_src_noaa/openmeteo/other` one-hot, **leak-safe → allowed for EVERY model role**, gated **OFF until D6**. Meanwhile the lag is partly captured by `obs_lag_minutes`. |
+| `obs_valid_time` | ⏳ D18-gated | Not featurised today — only *collection-time* lag (`obs_lag_minutes`). D18 declares `obs_valid_recency_min` (true valid-time recency, leak-safe), gated **OFF until D6**. |
 | `timestamp` | ➖ key→derived | Drives `obs_lag_minutes`, `obs_recency`, rolling weather windows. |
 
 ### `forecast_snapshots` / `forecast_hourly` (ECMWF+GFS+ICON)
@@ -69,12 +69,16 @@ form the model actually sees.
 | `market_info.market_type`, `target_date` | ➖ key | Join keys + split keys; `market_type` could be a categorical signal (currently unused — minor). |
 | `resolutions.winning_bin`, `actual_temp_c` | ❌ LEAK | **The answer.** Post-resolution truth = `LEAK_COLS`; used only as **targets** (m1/m6/m7 labels), never features (a tripwire raises if one slips in — **D4**). |
 | `resolutions.best_forecast_error`, `total_ticks/observations`, `edge_events_detected` | ❌ no | Post-resolution accounting — leakage if used. |
-| `midday_resolutions.bin/outcome/resolved_at` | ❌ no (yet) | Early-elimination/impossible-timing signal — used by the clean dataset (**D15**) but **not joined into training features** → **D18**. |
+| `midday_resolutions.bin/outcome/resolved_at` | ⏳ D18-gated | Early-elimination timing — used by the clean dataset (**D15**). D18 declares a `midday_timing` group = count of **OTHER** bins eliminated so far in the same market + minutes since first elim (market-state, **NOT** the row's own outcome → not a leak), return-models only, gated **OFF until D6**. |
 
-> **Honest summary:** weather + forecast are used near-fully; the
-> genuinely *unused* assets are the L2 book, the NO side, and
-> midday-timing (all tracked: D11/D12.4/D15/**D18**, deliberately
-> deferred to D6 because adding feature breadth on thin data overfits).
+> **Honest summary:** weather + forecast are used near-fully. The L2
+> book, NO side, midday-timing and obs-provenance are **still unused by
+> the model** — but as of **2026-05-19** D18's *contract + gated join*
+> are built (`feature_policy` D18 groups + `derived_signals.py`,
+> default **OFF** ⇒ the matrix is byte-identical to pre-D18). The
+> breadth itself stays deferred to D6 **by design** (adding feature
+> breadth on thin data overfits); only the calendar-decoupled scaffold
+> is done (D11/D12.4/D15/**D18**).
 
 ## 2. Derived feature catalog (what the model actually sees)
 
@@ -92,6 +96,26 @@ sees the *same* auto-selected numeric set; models differ only by
 | bin-specific | `bin, bin_normalized, bin_above_fc, bin_above_obs, bin_dist_consensus, bin_dist_obs, total_bins` | where this bin sits vs the expected peak |
 | temporal | `hour_sin/cos, day_of_year_sin/cos, day_of_week, is_morning/afternoon/evening/night, is_weekend, hours_to_resolve, days_to_resolve` | peak timing + time-decay before resolution |
 
+### 2.1 D18 derived-signal groups — declared, gated OFF until D6
+
+Beyond the ~73 above, `feature_policy` now declares **four future
+groups** (scaffold 2026-05-19). They are **NOT in the matrix** while
+`features.derived_signals_enabled = false` (the default ⇒ matrix
+byte-identical); the join (`derived_signals.py`, 1:1, row-count- and
+group-preserving) and the firewall are built so D6 is a one-line switch,
+not a month of engineering.
+
+| D18 group | Stable columns | Source | Firewall role |
+|---|---|---|---|
+| `l2_microstructure` | `l2_microprice, l2_slip_buy/sell, l2_buy/sell_filled_frac, l2_depth_bid/ask, l2_imbalance, l2_size_to_move_ask, l2_n_bid/ask_levels` | D11 | **return-microstructure ONLY** (circular for outcome models) |
+| `no_side` | `no_mid, no_spread, no_is_dead_quote` | D15 | **return-microstructure ONLY** |
+| `midday_timing` | `midday_other_bins_elim, midday_minutes_since_first_elim` | D15 | **return-microstructure ONLY** |
+| `obs_provenance` | `obs_src_noaa/openmeteo/other, obs_valid_recency_min` | aligned obs | **every role** (leak-safe) |
+
+Why still deferred: enabling breadth on < D6 data overfits (audit
+standing rule); D18's own Acceptance is post-D6. The scaffold proves
+OFF=byte-identical and ON=firewall-safe; the *numbers* come only at D6.
+
 *Note:* `price_velocity_1h`, `obs_velocity_1h/3h` were absent on the
 2-day sample (data-sparse) — expected to populate with D6 data; verify
 then.
@@ -108,6 +132,12 @@ Two **roles** decide the feature set (the **price firewall**, D4):
   obs_vel_x_price_vel, fc_disagreement_x_spread`).
 - **Return / microstructure** models legitimately use price → all
   **73 features**.
+
+> The 58 / 73 counts are the **default** (D18 flag OFF). When
+> `derived_signals_enabled` is turned on (**post-D6 only**) the same
+> firewall *also* keeps `l2_*`/`no_*`/`midday_*` off the outcome
+> models, while `obs_src_*`/`obs_valid_recency_min` stay allowed for
+> all roles (D18 — §2.1).
 
 | Model | Target (label) | Type | Role → feature set | Why this set | Role in decision |
 |---|---|---|---|---|---|

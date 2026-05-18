@@ -909,7 +909,35 @@ runbook reframed for the diurnal cycle — **met**; D6 restated in
 market-windows — **met**. Remaining for 🟢: lagos restarted (VPS) +
 `MARKET_GAP` verdict/thresholds calibrated post-D6.
 
-## D18 — Wire derived signals into the TRAINING feature set 🔴 (surfaced 2026-05-18)
+## D18 — Wire derived signals into the TRAINING feature set 🟡 (surfaced 2026-05-18; scaffold landed 2026-05-19)
+
+> **Scaffold landed 2026-05-19 (calendar-decoupled half — Developer).**
+> The *contract + plumbing* are now built, breadth still **OFF by
+> design** until D6:
+> - `feature_policy.py` declares four D18 groups — `l2_microstructure`,
+>   `no_side`, `midday_timing` (firewalled to **return_microstructure
+>   only**, like `contract_price`) and `obs_provenance` (leak-safe →
+>   allowed for **every** role). `LEAK_COLS`/`PRICE_FEATURE_COLS`/
+>   `PRICE_EXOGENOUS_MODELS` unchanged (backward compatible).
+> - `dashbox_ml/features/derived_signals.py` — `attach_derived_signals()`:
+>   `enabled=False` (the default) returns the SAME frame object
+>   untouched (byte-identical); `enabled=True` 1:1-joins ONLY the
+>   declared stable-named columns (`merge_asof`, no row multiplication,
+>   `(city,target_date)` grouping preserved), defensive on missing
+>   data. Stable names make the firewall parameter-independent.
+> - `config.yaml features.derived_signals_enabled: false` + dirs, wired
+>   into `scripts/run_features.py` (gated; default = no behaviour change).
+> - Tests: `tests/test_d18_derived_signals_scaffold.py` (12) — OFF
+>   identity, the D18 firewall, the `assert_no_banned` tripwire,
+>   Trainer end-to-end, ON-path "only declared cols + 1:1". `D4` test
+>   updated to the (correct) extended banned set; `D10` now asserts the
+>   scaffold is **inert** under the default pipeline (no D18 column
+>   reaches any model with the flag off). Full suite **122 green**.
+>
+> **Still 🔴 until D6 (unchanged, by design):** flipping the flag on,
+> the asof/aggregation tuning, and any value claim — that is the
+> D6-gated half (audit standing rule; this debt's own Acceptance).
+
 
 **Closes a real tracking-gap, not a code regression.** The 2026-05-18
 feature-coverage audit (with evidence) showed that the "done" debts
@@ -957,7 +985,10 @@ training matrix for the eligible model roles only — L2 scalars &
 NO-derived & midday-timing as features for return/microstructure
 models, never the price-exogenous outcome models; `obs_source`
 one-hot; `obs_valid_time`-based recency. Group-disjoint eval
-(audit §7) + D10 invariant updated. Cross-refs: consumes **D11**
+(audit §7) + D10 invariant updated. **Met 2026-05-19:** the
+firewall-safe contract (`feature_policy` D18 groups), the gated 1:1
+join plumbing, and the D10 inert-scaffold invariant. **Pending D6:**
+flipping `derived_signals_enabled` on + the value claim. Cross-refs: consumes **D11**
 (scalars) + **D15** (NO/midday/terminal) + **D12.4** (NO spine);
 governed by **D4** (firewall) and **D6** (no value before it); informs
 **D3** (same features in the RR path).

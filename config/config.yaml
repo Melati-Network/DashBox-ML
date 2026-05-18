@@ -63,6 +63,20 @@ features:
     bin_specific: true
     temporal: true
   
+  # D18 (DEVELOPER_DEBT.md D18) — wire the D11 L2 scalars / D15 NO-side /
+  # midday-timing / obs-provenance into the TRAINING feature matrix.
+  # DEFAULT OFF — DELIBERATELY. Adding feature breadth on < D6 data is an
+  # overfit / zero-validated-value move (audit standing rule); D18's
+  # Acceptance is explicitly post-D6. While false the featured matrix is
+  # BYTE-IDENTICAL to pre-D18. The CONTRACT (feature_policy D18 firewall
+  # groups) + the join PLUMBING (features/derived_signals.py) are built
+  # NOW so the day D6 matures this is one switch, not a month of work.
+  # Flip to true ONLY post-D6, with the firewall + group-disjoint eval.
+  derived_signals_enabled: false
+  derived_signals:
+    orderbook_dir: "D:/DashBox-ML/data/orderbook_features"   # D11 output
+    clean_markets_dir: "D:/DashBox-ML/data/clean_markets"     # D15 output
+
   # Rolling window params
   rolling:
     velocity_windows: ["1h", "3h", "6h"]
