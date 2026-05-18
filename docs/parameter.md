@@ -1,152 +1,178 @@
 # Parameters & Learning Contract
 
-> **The single home for: what the model learns, from which sources,
-> what is expected once learned, how long learning takes, and the
-> minimum "done" criteria.** Concept → `EEE_v1.3.md`; as-built →
-> `ARCHITECTURE.md`; status/why → `DEVELOPER_DEBT.md` /
-> `DEVELOPER_DEBT_PLAN.md`; ops → `WEEKLY_MAINTENANCE.md`.
+> **The single home for:** every parameter the collector provides, which
+> ones the ML uses (and the plain-language reason **why / why not**),
+> what each model m1–m8 learns from, what is expected once learned, how
+> long it takes, and the **per-model minimum pass criteria (KKM) +
+> success indicator**.
 >
-> **No performance numbers appear here, by policy.** Nothing is
-> performance-validated until **D6**. Feature *counts* and *criteria*
-> below are structural facts / targets, not results.
+> Concept → `EEE_v1.3.md`; as-built → `ARCHITECTURE.md`; status/why →
+> `DEVELOPER_DEBT.md`/`DEVELOPER_DEBT_PLAN.md`; ops →
+> `WEEKLY_MAINTENANCE.md`.
+>
+> **No performance numbers here, by policy.** Counts/criteria are
+> structural facts/targets, not results. Nothing is performance-
+> validated until **D6**.
 
 ---
 
-## 1. Data sources (collector → pipeline)
+## 1. Collector parameters → ML usage (every column, with the reason)
 
-The VPS collector writes per-city SQLite (synced to `data/raw/*.db`).
-**Weather is collected only while a Polymarket market exists for the
-city** (intentional & correct — no market ⇒ no ticks ⇒ no training
-rows anyway; collector `DEVELOPER_DEBT.md` C1).
+The collector stores 8 data tables. Below is **every column**, whether
+the ML uses it, and the human reason. "Used as" = the cleaned/derived
+form the model actually sees.
 
-| Collector table | Provides |
-|---|---|
-| `ticks` | order book per (token, bin, side): `best_bid/ask`, `bid/ask_depth`, full L2 `bids_json/asks_json` (YES & NO) |
-| `observations` | weather obs: `temp_c, humidity, wind_kph, apparent_temp_c, cloudcover_pct, shortwave_radiation, precipitation_mm, pressure_msl, source, obs_valid_time` |
-| `forecast_snapshots` | per-fetch model peaks: `ecmwf/gfs/icon_peak, peak_hour, low_peak_hour, run_hour, age_hours, forecast_content_hash` |
-| `forecast_hourly` | hourly `ecmwf/gfs/icon_temp` per snapshot |
-| `bin_tokens` | `condition_id, bin, token_id_yes/no` (market identity) |
-| `market_info` | `condition_id, market_type(HIGH/LOW), target_date, total_bins` |
-| `resolutions` | ground truth: `winning_bin, actual_temp_c, resolved_at` |
-| `midday_resolutions` | early elimination: `bin, outcome, resolved_at` |
+### `ticks` (order book, every ~3 min)
 
-Pipeline: `Aligner` (YES-centric snapshot grain) → `LabelGenerator` →
-`FeatureFactory` → `Trainer` (policy = `feature_policy.py`, **D4**).
-
-## 2. What the model learns
-
-**Targets (labels — never features):**
-
-| Model | Target | Type |
+| Column | Used by ML? | Used as / why (or why NOT) |
 |---|---|---|
-| m1_temp_regression | `label_actual_temp_c` | regression (→ price-free `model_prob`) |
-| m3_return_2h | `label_realized_return_2h` | regression (≥15 d data) |
-| m4_prob_positive | `label_prob_positive` | binary |
-| m5_regime | `label_regime` | multiclass |
-| m6_is_winning | `label_is_winning` | binary |
-| m7_is_impossible | `label_is_impossible` | binary |
-| m8_return_2h_sign | `label_return_2h_sign` | multiclass |
+| `best_bid`, `best_ask` | ⚠️ indirect | Raw top-of-book is **not** fed directly (noisy, and feeding the contract's own price into an outcome model is *circular* — you'd predict the answer from the price you're trying to beat). Cleaned into `mid_price`, `spread`, `spread_pct`. |
+| `bid_depth`, `ask_depth` | ⚠️ indirect | Not raw; cleaned into `depth_imbalance`, `book_imbalance`, `bid_ask_ratio`, `volume_proxy` (the *shape* of liquidity carries signal, the raw number does not). |
+| `bids_json`, `asks_json` (full L2) | ❌ no | The whole depth ladder per tick × 51 cities × a year = too large for the feature matrix (RAM/cost). It IS valuable (true slippage/microprice) → a memory-bounded scalar extractor exists (**D11**) but is **not yet wired into training** (**D18**). Deferred, not rejected. |
+| `side` | ❌ no | Aligner keeps only `YES` (NO series dropped → **D12.4/D18**); not a feature. |
+| `token_id`, `bin` | ➖ key | `token_id` = identifier (no signal). `bin` **is** used (the temperature bucket is central). |
+| `timestamp` | ➖ key→derived | Not a feature itself; turned into temporal features (`hour_sin/cos`, `hours_to_resolve`, …) and used to align/split. |
 
-`m2_winning_bin` is **retired** (D9). `winning_bin` / `actual_temp_c`
-are post-resolution truth (`LEAK_COLS`) — banned from every model.
+### `observations` (weather, ~every 5–15 min)
 
-**Feature parameters (FeatureFactory groups):** price-microstructure,
-weather (obs), forecast, cross-context, bin-specific, temporal.
-
-| Model role | Feature set | Note |
+| Column | Used by ML? | Used as / why (or why NOT) |
 |---|---|---|
-| return / microstructure (m3,m4,m5,m8) | ~**73** features | may use contract-price/microstructure |
-| outcome / `model_prob` (m1,m6,m7) | ~**58** features | **price firewall (D4)** removes ~15 contract-price cols → no circular edge |
+| `temp_c` | ✅ yes | `obs_temp` — **the single strongest signal** for the day's peak-temperature bin. |
+| `apparent_temp_c` | ✅ yes | `obs_apparent_temp_c` + `dew_point_delta` — feels-like vs actual is a humidity/heat proxy. |
+| `humidity` | ✅ yes | `obs_humidity` — moisture caps/raises the achievable peak. |
+| `wind_kph` | ✅ yes | `obs_wind_kph` + in `heat_budget_proxy` — wind disperses heat build-up. |
+| `cloudcover_pct` | ✅ yes | `obs_cloudcover` + `heat_budget_proxy` — clouds block solar heating. |
+| `shortwave_radiation` | ✅ yes | `obs_radiation` + `heat_budget_proxy` — direct driver of how high temp climbs. |
+| `precipitation_mm` | ✅ yes | `obs_precipitation` — rain suppresses the peak. |
+| `pressure_msl` | ✅ yes | `obs_pressure` + `pressure_trend_6h` — synoptic context / regime. |
+| `source` | ❌ no | Dropped (`obs_source`). NOAA vs Open-Meteo have **different lag regimes** that could help → tracked **D18**; today the lag is partly captured by `obs_lag_minutes`. |
+| `obs_valid_time` | ❌ no | Not featurised — only *collection-time* lag (`obs_lag_minutes`) is used. The true valid-time could sharpen recency → **D18**. |
+| `timestamp` | ➖ key→derived | Drives `obs_lag_minutes`, `obs_recency`, rolling weather windows. |
 
-**Collected but NOT yet a model input (tracked, honest):** full L2
-book (`bids_json/asks_json`) → **D11/D18**; NO-side series →
-**D12.4/D18**; midday/impossible-timing → **D15/D18**; `obs_source` /
-`obs_valid_time` → **D18**. All deliberately deferred to **D6** (adding
-feature breadth on thin data overfits).
+### `forecast_snapshots` / `forecast_hourly` (ECMWF+GFS+ICON)
 
-## 3. Source-of-learning per feature group
-
-| Feature group | Collector source | Derived at |
+| Column | Used by ML? | Used as / why (or why NOT) |
 |---|---|---|
-| price-microstructure (`mid_price, spread, *_imbalance, price_*_1h`, …) | `ticks` (YES top-of-book) | FeatureFactory |
-| weather (`obs_temp, obs_humidity, obs_wind, obs_radiation, dew_point, heat_budget`, …) | `observations` | Aligner→FeatureFactory |
-| forecast (`fc_ecmwf/gfs/icon, fc_consensus, fc_disagreement, fc_age*`, …) | `forecast_snapshots`/`forecast_hourly` | Aligner→FeatureFactory |
-| cross-context (`delta_obs_fc, price_vs_fc/obs, bin_dist_*`, …) | obs × forecast × price | FeatureFactory |
-| bin-specific (`bin_normalized, bin_above_fc/obs`) | `bin` × forecast/obs | FeatureFactory |
-| temporal (`hour_sin/cos, hours_to_resolve, day_of_year_*`) | timestamp / `target_date` | FeatureFactory |
-| labels | `resolutions` / future-bid path / `midday_resolutions` | LabelGenerator |
+| `ecmwf_peak`, `gfs_peak`, `icon_peak` | ✅ yes | `fc_ecmwf/gfs/icon_peak`, `fc_consensus`, `fc_disagreement`, `fc_reliability`, model-vs-model deltas. The market often prices off **one stale run** — consensus/disagreement is our analytical edge. |
+| `forecast_hourly.ecmwf/gfs/icon_temp` | ✅ yes | `fc_hourly_ecmwf/gfs/icon` matched to the tick hour — intraday forecast shape. |
+| `peak_hour`, `low_peak_hour` | ✅ yes | `fc_peak_hour`, `fc_low_peak_hour` — *when* the peak is expected (timing the entry). |
+| `age_hours`, `run_hour`, `hourly_count` | ✅ yes | `fc_age_hours/sqrt/squared`, `fc_lag_hours`, `fc_run_hour`, `fc_hourly_count` — **how stale** the forecast is; the model learns to discount old forecasts (the information-edge core). |
+| `forecast_content_hash` | ❌ no | Dedup hash only — no predictive content. |
+| `fetched_at`, `target_date`, `id` | ➖ key | Join/age keys; `fc_snapshot_id` not a feature. |
 
-## 4. What is expected once learned (design intent — NOT a perf claim)
+### `bin_tokens` / `market_info` / `resolutions` / `midday_resolutions`
 
-The product is **detecting mispricing and trading the repricing before
-resolution**, not forecasting weather (EEE concept). Mechanically
-(EEE §9 / `ARCHITECTURE.md`):
+| Column | Used by ML? | Used as / why (or why NOT) |
+|---|---|---|
+| `market_info.total_bins` | ✅ yes | `total_bins` + `bin_normalized` — market-structure context. |
+| `bin_tokens.condition_id` | ➖ key | Market identity for joins/group-split — not a feature. |
+| `market_info.market_type`, `target_date` | ➖ key | Join keys + split keys; `market_type` could be a categorical signal (currently unused — minor). |
+| `resolutions.winning_bin`, `actual_temp_c` | ❌ LEAK | **The answer.** Post-resolution truth = `LEAK_COLS`; used only as **targets** (m1/m6/m7 labels), never features (a tripwire raises if one slips in — **D4**). |
+| `resolutions.best_forecast_error`, `total_ticks/observations`, `edge_events_detected` | ❌ no | Post-resolution accounting — leakage if used. |
+| `midday_resolutions.bin/outcome/resolved_at` | ❌ no (yet) | Early-elimination/impossible-timing signal — used by the clean dataset (**D15**) but **not joined into training features** → **D18**. |
 
-1. m1 → price-free `model_prob = Φ((pred_tmax − bin)/σ)`;
-   `gross_edge = model_prob − market_prob`.
-2. Cost stack (**D14**, price-point fee `feeRate·p·(1−p)`, gas≈0,
-   maker/taker) → `net_edge`.
-3. **D13.5 gate in return space:** trade iff
-   `net_edge / entry_price ≥ min_net_return`.
-4. `prob_win`, `ev`, the **Five Guards** (§11.1), m8 sign-conflict
-   veto, **fractional Kelly** sizing; m3/m4/m5 gate, m7 hard block,
-   m6 EXTENDED only. D5 guards model↔price circularity.
+> **Honest summary:** weather + forecast are used near-fully; the
+> genuinely *unused* assets are the L2 book, the NO side, and
+> midday-timing (all tracked: D11/D12.4/D15/**D18**, deliberately
+> deferred to D6 because adding feature breadth on thin data overfits).
 
-Expected behaviour = the *decision* above being correct on
-group-disjoint, leak-free data — expressed as criteria (§6), not
-numbers.
+## 2. Derived feature catalog (what the model actually sees)
 
-## 5. How long to learn (timeline)
+`FeatureFactory` turns the cleaned columns into ~**73** features. There
+is **no per-model hand-picked feature list** — every model in a *role*
+sees the *same* auto-selected numeric set; models differ only by
+**target**, **objective**, and the **price firewall** (below).
 
-**D6 = the data-sufficiency gate: ≥ ~80 days — counted in
-MARKET-COVERAGE windows, NOT calendar days.** Polymarket markets are
-diurnal (market for day H discovered ≈ H-1 16:00–23:00 UTC, resolves
-≈ H 02:00–04:00 UTC) and weather is collected only while a market
-exists (collector C1). So:
+| Group | Example features | Why it helps |
+|---|---|---|
+| price-microstructure | `mid_price, spread, spread_pct, depth_imbalance, book_imbalance, bid_ask_ratio, market_implied_vol, volume_proxy, price_mean_1h, price_volatility_1h, price_acceleration` | how the book is leaning / liquidity = behavioural edge (return models only) |
+| weather (obs) | `obs_temp, obs_humidity, obs_wind_kph, obs_apparent_temp_c, obs_cloudcover, obs_radiation, obs_precipitation, obs_pressure, dew_point_delta, heat_budget_proxy, pressure_trend_6h, obs_recency, obs_lag_minutes, obs_acceleration` | physical drivers of the day's peak |
+| forecast | `fc_ecmwf/gfs/icon_peak, fc_consensus, fc_disagreement, fc_reliability, fc_peak_hour, fc_low_peak_hour, fc_age_hours/sqrt/squared, fc_lag_hours, fc_run_hour, fc_hourly_*, delta_ecmwf_gfs/icon, delta_gfs_icon` | model consensus vs stale market pricing = analytical/info edge |
+| cross-context | `delta_obs_fc, delta_fc_bin, delta_obs_bin, price_vs_fc, price_vs_obs, obs_vel_x_price_vel, fc_disagreement_x_spread, climatology_zscore` | **the core mispricing signal** — gap between market price and what obs/forecast imply |
+| bin-specific | `bin, bin_normalized, bin_above_fc, bin_above_obs, bin_dist_consensus, bin_dist_obs, total_bins` | where this bin sits vs the expected peak |
+| temporal | `hour_sin/cos, day_of_year_sin/cos, day_of_week, is_morning/afternoon/evening/night, is_weekend, hours_to_resolve, days_to_resolve` | peak timing + time-decay before resolution |
 
-- each calendar day yields only a partial market-window of trainable
-  data; a no-market stretch yields **zero**;
-- wall-clock to accumulate ~80 *market* days is **materially longer**
-  than 80 calendar days, and stretches further with no-market periods;
-- data began ≈ 2026-05-15. Checkpoints: **~30-day sniff** ≈ mid-Jun
-  2026 (timing-emergence, D13.2); **D6** = ~80 market-days (a calendar
-  date *after* a naïve 2026-08-03, recomputed from accrued windows).
+*Note:* `price_velocity_1h`, `obs_velocity_1h/3h` were absent on the
+2-day sample (data-sparse) — expected to populate with D6 data; verify
+then.
 
-**Until D6, every metric/PnL is PLUMBING ONLY** (audit standing rule).
-Live status & dates → `DEVELOPER_DEBT_PLAN.md` Phase 4.
+## 3. Per-model parameter set (m1–m8)
 
-## 6. Minimum completion criteria ("tuntas")
+Two **roles** decide the feature set (the **price firewall**, D4):
+- **Outcome / `model_prob`** models predict the resolved outcome →
+  must NOT see the contract's own price (circular) → **58 features**
+  (the 73 minus the 15 contract-price/microstructure cols:
+  `mid_price, spread, spread_pct, depth_imbalance, book_imbalance,
+  bid_ask_ratio, market_implied_vol, volume_proxy, price_acceleration,
+  price_mean_1h, price_volatility_1h, price_vs_fc, price_vs_obs,
+  obs_vel_x_price_vel, fc_disagreement_x_spread`).
+- **Return / microstructure** models legitimately use price → all
+  **73 features**.
 
-A model/family is *trusted* only when **all** hold (criteria, not
-results):
+| Model | Target (label) | Type | Role → feature set | Why this set | Role in decision |
+|---|---|---|---|---|---|
+| **m1**_temp_regression | `label_actual_temp_c` | regression | outcome → **58** (price-free) | predicts temperature → `model_prob` via Φ; must be price-free or the edge is circular | **spine**: produces `model_prob` |
+| **m2**_winning_bin | — | — | **RETIRED (D9)** | near-chance group-disjoint; subsumed by m1 distribution + m3 | none |
+| **m3**_return_2h | `label_realized_return_2h` | regression | return → **73** (incl. price) | predicting the *return* legitimately needs the price/microstructure | predicted-return gate (≥15 d data) |
+| **m4**_prob_positive | `label_prob_positive` | binary | return → **73** | calibrates "will this be profitable?" — price is a fair input here | confidence gate |
+| **m5**_regime | `label_regime` | multiclass | return → **73** | regime is a market-state label — needs microstructure | regime gate (fast/slow reprice) |
+| **m6**_is_winning | `label_is_winning` | binary | outcome → **58** (price-free) | predicts the resolved winner → circular if it sees price | EXTENDED-hold selector only |
+| **m7**_is_impossible | `label_is_impossible` | binary | outcome → **58** (price-free) | predicts impossibility → circular if it sees price | hard FORCE_EXIT block |
+| **m8**_return_2h_sign | `label_return_2h_sign` | multiclass | return → **73** | sign of return — microstructure relevant | sign-conflict veto vs m3 |
 
-- ✅ ≥ ~80 market-coverage days collected (**D6**).
-- ✅ Group-disjoint walk-forward active (≥2 folds); market
-  `OVERLAP == 0` by `(city,target_date)` (audit §7).
-- ✅ Leak/price firewall clean: 0 `LEAK_COLS` in any model; 0
-  `PRICE_FEATURE_COLS` in outcome models (D4 tripwire).
-- ✅ `corr(model_prob, market_prob)` below the D5 guard (no
-  circularity), recorded on the live decision set.
-- ✅ `prob_win` from a calibrated classifier (D12.3); `max_dd` risk
-  model (D12.1) if Kelly risk-cap is used.
-- ✅ `min_net_return` / Kelly thresholds calibrated on **real edge +
-  real slippage** in the D13.5 return space (D14 #5, D11) — not the
-  legacy placeholder.
-- ✅ Backtest = realized-return-after-spread (`entry=ask`,
-  `exit=bid`), group-disjoint OOS, identical cost stack live≡backtest
-  (D3/D14).
-- ✅ `tests/test_d10_pipeline_smoke.py` green at all times (codebase
-  health oracle).
-- ✅ Cities feeding training are not `STALE_COLLECTOR` (D17/**D19**
-  conjunction rule) and none `CORRUPT` (D7).
+`winning_bin` / `actual_temp_c` (LEAK_COLS) are the **targets'** raw
+truth and are banned from *every* model's features by an enforced
+tripwire (D4).
 
-**Honesty rule:** nothing is "done" / performance-validated until the
-above are met; any number produced before D6 is plumbing, never
-performance, and is not quoted as a result anywhere (incl. README).
+## 4. Per-model KKM (minimum pass criteria) + success indicator
+
+Evaluation metrics are fixed by model type (`Trainer._evaluate`):
+regression → `test_rmse`/`test_mae`; binary → `test_auc`/`test_accuracy`
+(+ `test_model_vs_market_corr`, D5); multiclass → `test_accuracy`/
+`test_logloss`. **All thresholds are intentionally numeric-free /
+deferred to D6 + D14 #5** — the *criteria* below are the contract; the
+*numbers* are set only on real data, never quoted before D6.
+
+| Model | Metric(s) | Naive baseline it MUST beat | KKM (pass criteria — qualitative) | Success indicator |
+|---|---|---|---|---|
+| **m1** | RMSE, MAE | "predict `fc_consensus`" / climatology | on ≥80 market-day **group-disjoint** WF: test-RMSE **stable across folds**, train↔test gap not exploding, **beats the forecast-consensus baseline**; 0 leak/price cols | test-RMSE < consensus-baseline RMSE, consistently, OOS |
+| **m3** | RMSE, MAE | "predict 0 return" (no-edge) | same WF/leak rules; **beats the zero-return baseline** out-of-sample (predicts realised-return-after-spread, not mid) | test-RMSE < zero-baseline; sign agrees with m8 |
+| **m4** | AUC, accuracy, **D5 corr** | majority class (AUC 0.5) | AUC meaningfully > 0.5 OOS **AND** `corr(pred, market_price)` **below the D5 guard** (not just tracking price) | AUC>0.5 stable + D5 corr OK + calibrated (reliability) |
+| **m5** | accuracy, logloss | majority-regime class | accuracy > majority-class, logloss < uniform, stable across folds | beats majority-class OOS; confusion not collapsed |
+| **m6** | AUC, accuracy, **D5 corr** | majority class | AUC>0.5 OOS **price-free** AND D5 corr below guard (price-free model must not re-learn the price) | AUC>0.5 + D5 corr OK; only gates EXTENDED hold |
+| **m7** | AUC, accuracy, **D5 corr** | majority class | high-precision on the "impossible" class OOS, D5 corr OK (used as a hard block — false blocks are costly) | precision on impossible class high; D5 corr OK |
+| **m8** | accuracy, logloss | majority sign / always-0 | accuracy > majority-sign baseline OOS; **sign consistent with m3** | beats majority-sign; low m3↔m8 conflict rate |
+
+**Cross-cutting KKM (applies to ALL m1–m8 before any is "trusted"):**
+≥ ~80 **market-coverage** days (D6) · group-disjoint WF active, market
+`OVERLAP=0` (audit §7) · 0 `LEAK_COLS` anywhere, 0 `PRICE_FEATURE_COLS`
+in m1/m6/m7 (D4) · D5 corr guard recorded · `min_net_return`/Kelly
+calibrated on real edge+slippage (D14 #5, D11) · backtest =
+realized-return-after-spread, group-disjoint OOS, cost stack identical
+live≡backtest (D3) · D10 smoke green · feeding cities not
+`STALE_COLLECTOR` (D17/D19) / not `CORRUPT` (D7).
+
+## 5. How long to learn
+
+**D6 gate = ≥ ~80 days counted in MARKET-COVERAGE windows, not calendar
+days.** Markets are diurnal (discovered ≈ H-1 16–23 UTC, resolve ≈ H
+02–04 UTC) and weather is collected only while a market exists
+(collector C1) — so wall-clock to reach 80 *market* days is materially
+longer than 80 calendar days and stretches with no-market periods.
+Data began ≈ 2026-05-15. Checkpoints: **~30-day sniff** ≈ mid-Jun 2026
+(D13.2); **D6** = ~80 market-days (a calendar date *after* a naïve
+2026-08-03). **Until D6 every metric is PLUMBING ONLY.** Dates/status →
+`DEVELOPER_DEBT_PLAN.md` Phase 4.
+
+## 6. "Done" overall
+
+A model family is *trusted* only when its §4 KKM + the cross-cutting
+KKM all hold. **Honesty rule:** nothing is "done"/performance-validated
+until then; any number produced before D6 is plumbing, never a result,
+and is not quoted anywhere (incl. README).
 
 ---
 
 *Single source for this topic. Linked from `EEE_v1.3.md`,
 `ARCHITECTURE.md`, `README.md`. Update when the feature contract or the
-completion criteria change (not for routine status — that is the debt
-plan's job).*
+KKM change (routine status lives in the debt plan, not here).*
