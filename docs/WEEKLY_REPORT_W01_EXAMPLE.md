@@ -1,6 +1,11 @@
 # DashBox-ML Weekly Report — W01 (Example)
 
-> This is an EXAMPLE report for Week 1 with ~2–3 days of data. Use this as reference when filling the template.
+> ⚠️ **ILLUSTRATIVE EXAMPLE — every number below is a fabricated
+> placeholder showing the report *format*, NOT real performance.**
+> Nothing is performance-validated until **D6** (≥ ~80 days,
+> ≈ 2026-08-03; see `docs/DEVELOPER_DEBT_PLAN.md`). Never cite figures
+> from this file as results. Use it only as a layout reference when
+> filling `WEEKLY_REPORT_TEMPLATE.md`.
 
 ---
 

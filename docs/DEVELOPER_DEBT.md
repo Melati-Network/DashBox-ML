@@ -801,9 +801,13 @@ The weekly GATE (`analyze_ingestion.py`) now detects **CORRUPT** (D7)
 but has **no dead-collector / tick-quiet detector** — so lagos/chicago
 class issues pass the GATE silently.
 
-### Implementation suggestion (not done)
-- Relocate the orphan report out of `data/raw/` (→ `docs/archive/`,
-  gitignored, or delete — it is superseded by D7 + this item).
+### Progress
+- ✅ **Orphan report relocated (2026-05-18, audit M5):**
+  `data/raw/AUDIT_REPORT_EDGE_v2.md` → `docs/archive/` (both gitignored
+  — no git impact; superseded by D7 + this item). The doc no longer
+  pollutes the data dir.
+
+### Implementation suggestion (remaining)
 - Add a `STALE_COLLECTOR` / `TICK_QUIET` verdict to
   `analyze_ingestion.analyze_city` (e.g. `obs_valid_time`/`fc_hash`
   all-zero on recent rows, or `max(tick_ts)` lag ≫ obs lag) analogous

@@ -576,3 +576,12 @@ m6/m2 multipliers.
 - P1.4: Full pipeline run on 30 days (all 51 cities)
 - P1.5: Model sanity check — verify AUC realistic, no overfitting
 - P1.6: M1/M2 activation once first resolution data arrives (~30 May)
+
+---
+
+> 🕮 **This is a historical change-log; entries above are point-in-time
+> and may be stale (e.g. the "Next" list predates Phases 0–3, the doc
+> audit, m2's retirement, and D16/D17).** The single live source of
+> truth for status / next / sequencing is
+> **`docs/DEVELOPER_DEBT_PLAN.md`** (+ `docs/DEVELOPER_DEBT.md`). Do not
+> treat older WORKLOG sections as current. (audit m2, 2026-05-18)

@@ -2,6 +2,11 @@
 
 > Copy file ini setiap minggu dan rename ke `WEEKLY_REPORT_W<NN>.md`.
 > Contoh: `WEEKLY_REPORT_W01.md`, `WEEKLY_REPORT_W02.md`, ...
+>
+> ⚠️ Until **D6** (≥ ~80 days, ≈ 2026-08-03) every metric here is
+> **plumbing only — not performance** (`docs/DEVELOPER_DEBT_PLAN.md`).
+> "Pipeline Version" should reference the current plan phase, not a
+> fixed label.
 
 ---
 
@@ -15,7 +20,7 @@
 | **Total Data Days** | N days |
 | **New Data This Week** | +N days |
 | **Reporter** | @developer_name |
-| **Pipeline Version** | Phase 1.5 |
+| **Pipeline Version** | <plan phase — see docs/DEVELOPER_DEBT_PLAN.md> |
 
 ---
 
