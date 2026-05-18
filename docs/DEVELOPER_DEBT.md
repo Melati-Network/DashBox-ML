@@ -3,9 +3,14 @@
 Tracked backlog of **known, deliberately deferred** work. Each item is a
 real defect or strategy gap with evidence, not a nice-to-have. Nothing
 here is "done"; do not treat affected outputs as trustworthy until the
-item is closed. Cross-refs: `docs/Edge_Extraction_Engine_Technical_Documentation_v1.2.md`
-(EEE doc, line refs below) and `docs/archive/AUDIT_LABEL_LEAKAGE_2026-05-17.md`
-(audit §7/§8).
+item is closed. Cross-refs: as-built design → `docs/ARCHITECTURE.md`;
+strategy north-star → `docs/EEE_v1.3.md`; leakage audit →
+`docs/archive/AUDIT_LABEL_LEAKAGE_2026-05-17.md` (§7/§8). Inline
+"EEE doc line NNN / §X" citations below refer to the **retired**
+`Edge_Extraction_Engine_Technical_Documentation_v1.2.md` (now
+`docs/archive/`, gitignored; in git history) — kept verbatim as
+provenance for each finding, NOT as a live pointer; the conceptual
+successor is `EEE_v1.3.md` (specifics now live in `ARCHITECTURE.md`).
 
 Status legend: 🔴 not started · 🟡 partially mitigated · 🟢 done (move out).
 
