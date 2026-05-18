@@ -782,11 +782,14 @@ permanently-red tests in `main`. Calendar-decoupled (not D6-gated).
 
 ## D17 — Collector-health gaps + misplaced audit doc 🟡 (2026-05-18)
 
-> ⚠️ **Known over-flag — see [D19].** Both STALE_COLLECTOR rules below
-> currently FAIL legitimately-no-market cities (which are benign — the
-> collector correctly stops weather with no market; Atlanta/lagos
-> evidence). The conjunction-guard fix is tracked as **D19**; treat
-> D17's `STALE_COLLECTOR` as provisional until D19 lands.
+> ✅ **Over-flag RESOLVED by [D19] (2026-05-19).** Both STALE_COLLECTOR
+> rules below previously FAILed legitimately-no-market cities (benign —
+> the collector correctly stops weather with no market; Atlanta/lagos
+> evidence). The **D19** conjunction guard (`apply_market_gap_guard`)
+> now downgrades a no-market candidate to the benign `MARKET_GAP`
+> (`[INFO]`, GATE does not fail); `STALE_COLLECTOR` is kept only with
+> recent ticks (a market was active but weather stalled). Read the D17
+> rules below together with D19.
 
 **DETECTOR BUILT — two complementary STALE_COLLECTOR rules; remaining =
 a VPS restart + post-D6 fine-calibration.** `analyze_ingestion` now
@@ -993,7 +996,7 @@ flipping `derived_signals_enabled` on + the value claim. Cross-refs: consumes **
 governed by **D4** (firewall) and **D6** (no value before it); informs
 **D3** (same features in the RR path).
 
-## D19 — D17 `STALE_COLLECTOR` over-flags legitimately-no-market cities 🔴 (surfaced 2026-05-18)
+## D19 — D17 `STALE_COLLECTOR` over-flags legitimately-no-market cities 🟢 (surfaced 2026-05-18; RESOLVED 2026-05-19)
 
 **Self-correction of work committed THIS session (`f73d228`).** The
 D17 detector — both rules: rule 1 never-redeployed (`obs_valid_time`
@@ -1020,26 +1023,38 @@ market right now** (user-confirmed; Atlanta-precedent) → they should be
 GATE's trust and would block the weekly flow for non-problems —
 precisely the failure mode D17 set out to fix.
 
-**Fix (design only — implement on explicit command).** Add a
-**conjunction guard** to *both* D17 rules: flag `STALE_COLLECTOR`
-**only if** weather is stale **AND** the city shows an active market /
-recent ticks in the same window (the gate *should* have run weather but
-didn't ⇒ genuine fault, e.g. a live Open-Meteo 429 or fetch crash).
-Otherwise ⇒ benign `MARKET_GAP`. Recommended local-data signal for
-"market/ticks present": the city's `MAX(tick.timestamp)` **not**
-lagging the cohort materially (ticks recent ⇒ a market is/was active),
-optionally corroborated by a recent `market_info.target_date`. Use the
-**single shared definition** with collector **C5** so the collector
-monitor and the ML GATE never disagree. Conjunction logic is
-calendar-decoupled to build; only the lag threshold is post-D6
-calibration.
+**Fix — IMPLEMENTED 2026-05-19 (`scripts/analyze_ingestion.py`).**
+A **conjunction guard** now runs AFTER *both* D17 rules:
+- `analyze_city` captures `tick_max` (full newest tick) + `mkt_target_max`.
+- `apply_recency_stale` (rule 2) now only sets a **candidate**
+  `STALE_COLLECTOR` (wording de-claimed — no longer asserts "NOT a
+  market gap" / "weather decoupled", which D19 corrects).
+- `apply_market_gap_guard(results, lag_h=6.0)` — the single shared
+  predicate `_has_recent_market_activity()` (= the city's `tick_max`
+  **not** lagging the cohort newest by > `lag_h`): if a candidate
+  `STALE_COLLECTOR` has **no** recent ticks ⇒ benign `MARKET_GAP`
+  (collector C1: no market ⇒ no weather ⇒ expected; auto-recovers);
+  if it **does** have recent ticks ⇒ kept `STALE_COLLECTOR` (a market
+  was active but weather stalled — genuine fault, e.g. live Open-Meteo
+  429 / fetch crash). Never overrides `CORRUPT`/`OPEN_ERROR`.
+- `main()`: `MARKET_GAP` is counted but emits **`[INFO]`, not
+  `[FAIL]`** — the GATE no longer fails for no-market staleness. Module
+  docstring + legend updated.
+`_has_recent_market_activity()` is the **single shared definition**
+collector **C5** must reuse so the collector monitor and the ML GATE
+never disagree. Conjunction logic is calendar-decoupled; only `lag_h`
+is post-D6 calibration. Tests: `tests/test_d19_market_gap_guard.py`
+(9, incl. both D17 rules end-to-end + a real-DB rule-1 case); the 7
+D17 tests are unaffected; **full suite 130 green**.
 
-**Acceptance.** No-market cities never FAIL the GATE for staleness
-(→ `MARKET_GAP`); a city with recent ticks **and** stale weather is
-still `STALE_COLLECTOR`; deterministic tests updated (incl. the
-no-market-benign and market-present-fault cases); full suite green.
-Corrects D17 (`f73d228`); cross-refs collector `C1`(⚪)/`C5`/`X1`;
-gated by **D6** only for fine threshold calibration.
+**Acceptance — MET 2026-05-19.** No-market cities never FAIL the GATE
+for staleness (→ `MARKET_GAP`, `[INFO]` only) — **met**; a city with
+recent ticks **and** stale weather is still `STALE_COLLECTOR` —
+**met**; deterministic tests for the no-market-benign and
+market-present-fault cases, both D17 rules — **met** (9 tests, suite
+130 green); corrects D17 (`f73d228`) — **met**. Cross-refs collector
+`C1`(⚪)/`C5`/`X1`. Only the fine `lag_h` threshold stays **D6**-gated
+(6 h is a safe wide bound now; same stance as D17).
 
 ---
 

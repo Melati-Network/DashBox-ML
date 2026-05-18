@@ -106,6 +106,11 @@ GATE **PASSES** only if **all** hold:
 - per-city row counts look sane (no city silently empty).
 - **no city is `CORRUPT`** (nor `OPEN_ERROR`) — see *Corrupt city DB*
   below; a malformed DB must never be ingested.
+- **no city is `STALE_COLLECTOR`** — the `[FAIL] STALE_COLLECTOR`
+  footer is a real dead/stalled weather collector (had recent ticks ⇒
+  a market was active, yet weather stalled). A `MARKET_GAP` `[INFO]`
+  footer is **benign and PASSES** (stale weather but no market ⇒ the
+  collector correctly didn't collect; auto-recovers — D19).
 
 > ⚠️ **Diurnal-cycle caveat (D17, data-proven 2026-05-18).** Polymarket
 > weather markets resolve ≈ 02:00–04:00 UTC and the next day's markets
@@ -114,10 +119,12 @@ GATE **PASSES** only if **all** hold:
 > obs+forecast keep flowing. Do **not** read "ticks/span didn't advance"
 > or low join% during that window as a failure. Judge **collector
 > health by obs/forecast freshness, not by ticks**. A genuine dead
-> collector (e.g. `lagos`) shows obs **and** forecast frozen / far below
-> the cross-city baseline — that is the real fail signal. Until the
-> D17 `STALE_COLLECTOR`/`MARKET_GAP` verdicts land, apply this caveat by
-> hand.
+> collector shows obs **and** forecast frozen / far below the
+> cross-city baseline. **This is now automated:** `analyze_ingestion`
+> emits `STALE_COLLECTOR` (real fault, `[FAIL]`, GATE fails) vs
+> `MARKET_GAP` (benign no-market, `[INFO]`, GATE passes) via the D19
+> conjunction guard — you no longer apply this caveat by hand, just
+> read the footer.
 - Step 1 reported `reset=0` and `failed=0` (or failures understood).
 
 ❌ **If the GATE fails: STOP. Do NOT run Step 5. Do NOT delete any

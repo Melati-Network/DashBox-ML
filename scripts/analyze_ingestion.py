@@ -20,6 +20,13 @@ What it reports per city:
     forecast snapshots, resolutions, obs/forecast stale-duplicate %,
     obs_valid_time / forecast_content_hash coverage (fix landed?),
     bogus run_hour, max tick gap, and a per-city STATUS verdict.
+
+STATUS note: STALE_COLLECTOR (a real dead/never-redeployed weather
+collector — the GATE FAILS) is distinguished from the benign MARKET_GAP
+(stale weather but no market ⇒ the collector correctly didn't collect;
+auto-recovers) by the D19 conjunction guard (recent ticks ⇒ a market
+was active ⇒ stale weather is a genuine fault). Corrects the D17
+over-flag (`f73d228`). See DEVELOPER_DEBT.md D17/D19.
 """
 
 import argparse
@@ -116,6 +123,14 @@ def analyze_city(db_path: Path) -> dict:
         tmin = _one(conn, "SELECT MIN(timestamp) FROM ticks")
         tmax = _one(conn, "SELECT MAX(timestamp) FROM ticks")
         d["t_min"], d["t_max"] = (tmin or "")[:16], (tmax or "")[:16]
+        # D19: full (untruncated) newest tick + newest market target_date.
+        # The cohort-relative recency of these is the "is a market
+        # active?" signal the D19 conjunction guard uses to tell a real
+        # dead collector from a benign no-market city (collector C1).
+        d["tick_max"] = tmax
+        d["mkt_target_max"] = (
+            _one(conn, "SELECT MAX(target_date) FROM market_info")
+            if "market_info" in tabs else None)
         span = None
         if tmin and tmax:
             import datetime as _dt
@@ -221,10 +236,12 @@ def analyze_city(db_path: Path) -> dict:
         # (e.g. 178/448 & 15/25). Keyed on obs/forecast freshness, NOT
         # ticks — a daily ~02:00-16:00 UTC no-tick window is a NORMAL
         # MARKET_GAP, never a fail (DEVELOPER_DEBT.md D17). A
-        # recency/lag-threshold refinement (max(obs.ts) lag) + an
-        # explicit MARKET_GAP verdict are deferred to post-D6
-        # calibration. Takes precedence over NO_TICKS/NO_RESOLUTION
-        # (those are symptoms; this is the root cause).
+        # recency/lag-threshold refinement (max(obs.ts) lag) is deferred
+        # to post-D6 calibration. Takes precedence over NO_TICKS/
+        # NO_RESOLUTION (those are symptoms; this is the root cause).
+        # NOTE: this only sets a CANDIDATE STALE_COLLECTOR — whether it
+        # is a real dead collector or a benign no-market city is the
+        # FINAL call of apply_market_gap_guard (D19, runs in main()).
         _ov = _frac_num(d.get("obs_valid_time"))
         _fh = _frac_num(d.get("fc_hash"))
         _stale = (d["obs"] > 0
@@ -263,16 +280,19 @@ def _parse_ts(s):
 
 
 def apply_recency_stale(results: list, lag_h: float = 6.0) -> list:
-    """D17 recency `STALE_COLLECTOR` (cross-city, conservative).
+    """D17 recency `STALE_COLLECTOR` *candidate* (cross-city).
 
     A city whose newest observation **and** newest forecast both lag the
-    COHORT max by > `lag_h` hours is a dead/stalled WEATHER collector —
-    independent of Polymarket markets (the daily no-tick `MARKET_GAP`
-    affects ticks only; weather is decoupled, proven 2026-05-18). Catches
-    the recency outage the calibration-free oVT/fcHash rule misses (the
-    2026-05-18 Americas batch: obs/fc stale 8–14 h while EMEA/Asia were
-    < 0.3 h). Threshold deliberately wide; fine calibration deferred
-    post-D6 (DEVELOPER_DEBT.md D17). Mutates + returns `results`.
+    COHORT max by > `lag_h` hours has stalled WEATHER. This sets a
+    CANDIDATE `STALE_COLLECTOR`; whether it is a genuine dead collector
+    or a benign no-market gap is decided afterwards by
+    `apply_market_gap_guard` (**D19**) — because the collector
+    deliberately stops weather when a city has no Polymarket market
+    (collector C1: no market ⇒ no ticks ⇒ no weather ⇒ nothing lost;
+    auto-recovers). Catches the recency outage the calibration-free
+    oVT/fcHash rule misses (the 2026-05-18 Americas batch: obs/fc stale
+    8–14 h). Threshold deliberately wide; fine calibration deferred
+    post-D6 (DEVELOPER_DEBT.md D17/D19). Mutates + returns `results`.
     """
     oms = [t for t in (_parse_ts(r.get("obs_max")) for r in results) if t]
     fms = [t for t in (_parse_ts(r.get("fc_max")) for r in results) if t]
@@ -291,8 +311,63 @@ def apply_recency_stale(results: list, lag_h: float = 6.0) -> list:
             r["status"] = "STALE_COLLECTOR"
             r.setdefault("issues", []).append(
                 f"recency: obs {obs_lag:.1f}h / fc {fc_lag:.1f}h behind "
-                f"cohort (> {lag_h:.0f}h) — dead/stalled weather collector, "
-                f"NOT a market gap")
+                f"cohort (> {lag_h:.0f}h) — stalled weather (candidate; "
+                f"D19 market-activity guard decides fault vs MARKET_GAP)")
+    return results
+
+
+def _has_recent_market_activity(r, cohort_tick_max, lag_h):
+    """D19 shared predicate: did this city have an ACTIVE market in the
+    window? (recent ticks ⇒ a market is/was discovered ⇒ the collector
+    SHOULD have been collecting weather).
+
+    True  → recent ticks (tick_max within `lag_h` of the cohort newest).
+    False → no/old ticks ⇒ benign no-market city (collector C1 design),
+            NOT a dead collector.
+    The SAME definition the collector monitor (C5) must use so the ML
+    GATE and the collector never disagree. Calendar-decoupled; only
+    `lag_h` is post-D6 calibration.
+    """
+    tm = _parse_ts(r.get("tick_max"))
+    if tm is None or cohort_tick_max is None:
+        return False                       # no ticks ⇒ no active market
+    tick_lag = (cohort_tick_max - tm).total_seconds() / 3600.0
+    return tick_lag <= lag_h
+
+
+def apply_market_gap_guard(results: list, lag_h: float = 6.0) -> list:
+    """D19 conjunction guard — corrects the D17 over-flag (`f73d228`).
+
+    Run AFTER both D17 rules (per-city oVT/fcHash in `analyze_city`,
+    cross-city recency in `apply_recency_stale`). A `STALE_COLLECTOR`
+    is a GATE-failing fault **only if** weather is stale **AND** the
+    city had an active market / recent ticks (the gate *should* have
+    run weather but didn't ⇒ genuine fault, e.g. a live Open-Meteo 429
+    or a fetch crash). Otherwise the staleness is the **expected**
+    consequence of having no Polymarket market (collector C1 —
+    WITHDRAWN as a defect: no market ⇒ no ticks ⇒ no weather ⇒ nothing
+    lost; auto-recovers, e.g. Atlanta) → downgrade to the benign
+    `MARKET_GAP` so the GATE does not fail for a non-problem.
+
+    Never touches `CORRUPT`/`OPEN_ERROR`. Mutates + returns `results`.
+    """
+    ticks = [t for t in (_parse_ts(r.get("tick_max")) for r in results) if t]
+    cohort_tick_max = max(ticks) if ticks else None
+    for r in results:
+        if r.get("status") != "STALE_COLLECTOR":
+            continue
+        if _has_recent_market_activity(r, cohort_tick_max, lag_h):
+            r.setdefault("issues", []).append(
+                "D19: recent ticks + stale weather ⇒ GENUINE dead "
+                "collector (market was active but weather stalled)")
+            continue                       # keep STALE_COLLECTOR (real fault)
+        r["status"] = "MARKET_GAP"
+        r.setdefault("issues", []).append(
+            f"D19: stale weather but NO recent market/ticks "
+            f"(tick_max={r.get('tick_max')}, mkt_target="
+            f"{r.get('mkt_target_max')}) ⇒ benign MARKET_GAP, not a dead "
+            f"collector — collector intentionally stops weather with no "
+            f"market (collector C1); auto-recovers when a market returns")
     return results
 
 
@@ -349,7 +424,8 @@ def main():
         sys.exit(1)
 
     results = [analyze_city(Path(p)) for p in dbs]
-    apply_recency_stale(results)
+    apply_recency_stale(results)            # D17 rule 2 (candidate)
+    apply_market_gap_guard(results)         # D19 conjunction guard
 
     if args.json:
         print(json.dumps(results, indent=2, default=str))
@@ -406,6 +482,17 @@ def main():
               f"Action: restart the collector on the VPS; exclude these "
               f"cities from training until fixed. See DEVELOPER_DEBT.md D17.")
 
+    if flags.get("MARKET_GAP"):
+        gap = [r["city"] for r in results
+               if r.get("status") == "MARKET_GAP"]
+        print(f"\n[INFO] MARKET_GAP (benign, GATE does NOT fail): {gap} "
+              f"-- stale weather but NO recent market/ticks. The collector "
+              f"intentionally stops weather when a city has no Polymarket "
+              f"market (collector C1); this is EXPECTED and auto-recovers "
+              f"when a market returns (e.g. Atlanta). NOT a dead collector "
+              f"-- D19 conjunction guard (corrects the D17 over-flag). See "
+              f"DEVELOPER_DEBT.md D19.")
+
     # DuckDB coverage (ingested vs collected) — pre-sync awareness
     dd = duckdb_coverage(Path(args.duckdb_dir))
     if dd:
@@ -425,7 +512,9 @@ def main():
     print("\nLegend: join% = YES ticks that reach features (bin_tokens+"
           "market_info join). oDup%/fcDup% = stale consecutive duplicates. "
           "oVT/fcHash = obs_valid_time / forecast_content_hash coverage "
-          "(ABSENT = pre-fix collector schema).")
+          "(ABSENT = pre-fix collector schema). STALE_COLLECTOR = real "
+          "dead weather collector (GATE FAILS); MARKET_GAP = stale "
+          "weather but no market ⇒ benign, expected, auto-recovers (D19).")
 
 
 if __name__ == "__main__":

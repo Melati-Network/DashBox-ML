@@ -156,9 +156,9 @@ real slippage; D1–D15 Acceptances closeable.
 | D12.1/.2/.3/.5 | 4 | yes | 🔴 |
 | D13.1–.4 | 4 | yes | 🔴 |
 | **D16** (per-city path / red tests) | post-audit | no | 🟢 done 2026-05-18 — FIX (not retire); suite 103/103 |
-| **D17** (collector-health: freshness axis) | post-audit | core done / calibrate D6 | 🟡 2026-05-18 — STALE_COLLECTOR 2 rules (never-redeployed + cross-city recency) built+verified ({OK:44,STALE:7}; 8/8, suite 111) + GATE/runbook reframed; ⚠️ KNOWN OVER-FLAG → D19 (FAILs benign no-market cities; provisional until D19); MARKET_GAP/fine thresholds post-D6 |
+| **D17** (collector-health: freshness axis) | post-audit | core done / calibrate D6 | 🟡 2026-05-18 — STALE_COLLECTOR 2 rules (never-redeployed + cross-city recency) built + GATE/runbook reframed; ✅ over-flag RESOLVED by D19 (2026-05-19): no-market candidates → benign MARKET_GAP; fine lag thresholds post-D6 |
 | **D18** (wire derived signals → training features) | post-audit | scaffold now / **value gated by D6** | 🟡 2026-05-19 — calendar-decoupled scaffold landed: feature_policy D18 firewall groups + `derived_signals.py` gated 1:1 join (default OFF = byte-identical) + config/CLI wiring; 12 D18 tests, D4/D10 updated, suite 122 green. Flag-ON + value claim still D6-gated by design (audit standing rule) |
-| **D19** (D17 over-flag fix: conjunction guard) | post-audit | build now / threshold D6 | 🔴 surfaced 2026-05-18 — D17 STALE_COLLECTOR FAILs benign no-market cities (corrects `f73d228`); fix = flag only if stale ∧ active market/ticks; shared defn with collector C5 |
+| **D19** (D17 over-flag fix: conjunction guard) | post-audit | done / threshold D6 | 🟢 RESOLVED 2026-05-19 — `apply_market_gap_guard` + shared `_has_recent_market_activity` predicate: stale ∧ no recent ticks ⇒ benign MARKET_GAP (`[INFO]`, GATE OK); stale ∧ recent ticks ⇒ STALE_COLLECTOR kept. Both D17 rules, never overrides CORRUPT; 9 tests, D17 unaffected, suite 130 green. Shared defn for collector C5; only `lag_h` post-D6 |
 
 > D16/D17 surfaced by the 2026-05-18 doc audit, NOT regressions of it
 > (proven: the 2 red tests fail identically at `87ea1c2`, pre-doc-work;
