@@ -82,11 +82,15 @@ def test_midday_elimination_is_earlier_and_impossible(nyc):
 
 
 def test_unresolved_market_not_fabricated(nyc):
-    # 2026-05-17 markets had no resolutions row in the probe
-    u = nyc[(nyc["target_date"] == "2026-05-17")
-            & (~nyc["market_resolved"])]
+    # Genuinely-unresolved = NO final resolution AND NOT midday-eliminated.
+    # (A row can be ~market_resolved yet midday_eliminated → it correctly
+    #  gets impossible/won from the midday table; that is D15 working, not
+    #  fabrication.) Date is NOT hardcoded — robust to whatever the latest
+    #  synced frontier is (the old `target_date=="2026-05-17"` hardcode
+    #  broke on a fresh sync once those markets resolved).
+    u = nyc[(~nyc["market_resolved"]) & (~nyc["midday_eliminated"])]
     if u.empty:
-        pytest.skip("D15: no unresolved 2026-05-17 rows")
+        pytest.skip("D15: no genuinely-unresolved rows in this sync")
     assert (u["terminal_outcome"] == "unresolved").all()
     assert u["terminal_at"].isna().all()
     assert u["hours_to_terminal"].isna().all()
