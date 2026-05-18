@@ -168,6 +168,7 @@ def analyze_city(db_path: Path) -> dict:
         # ---- observations ----
         ocols = _cols(conn, "observations")
         d["obs"] = _one(conn, "SELECT COUNT(*) FROM observations") or 0
+        d["obs_max"] = _one(conn, "SELECT MAX(timestamp) FROM observations")
         if "obs_valid_time" in ocols:
             nn = _one(conn, "SELECT COUNT(*) FROM observations "
                       "WHERE obs_valid_time IS NOT NULL") or 0
@@ -186,6 +187,7 @@ def analyze_city(db_path: Path) -> dict:
         # ---- forecast_snapshots ----
         fcols = _cols(conn, "forecast_snapshots")
         d["fc"] = _one(conn, "SELECT COUNT(*) FROM forecast_snapshots") or 0
+        d["fc_max"] = _one(conn, "SELECT MAX(fetched_at) FROM forecast_snapshots")
         if "forecast_content_hash" in fcols:
             nn = _one(conn, "SELECT COUNT(*) FROM forecast_snapshots "
                       "WHERE forecast_content_hash IS NOT NULL") or 0
@@ -251,6 +253,49 @@ def analyze_city(db_path: Path) -> dict:
     return d
 
 
+def _parse_ts(s):
+    """Parse an ISO-ish timestamp string → datetime, or None."""
+    import datetime as _dt
+    try:
+        return _dt.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def apply_recency_stale(results: list, lag_h: float = 6.0) -> list:
+    """D17 recency `STALE_COLLECTOR` (cross-city, conservative).
+
+    A city whose newest observation **and** newest forecast both lag the
+    COHORT max by > `lag_h` hours is a dead/stalled WEATHER collector —
+    independent of Polymarket markets (the daily no-tick `MARKET_GAP`
+    affects ticks only; weather is decoupled, proven 2026-05-18). Catches
+    the recency outage the calibration-free oVT/fcHash rule misses (the
+    2026-05-18 Americas batch: obs/fc stale 8–14 h while EMEA/Asia were
+    < 0.3 h). Threshold deliberately wide; fine calibration deferred
+    post-D6 (DEVELOPER_DEBT.md D17). Mutates + returns `results`.
+    """
+    oms = [t for t in (_parse_ts(r.get("obs_max")) for r in results) if t]
+    fms = [t for t in (_parse_ts(r.get("fc_max")) for r in results) if t]
+    if not oms or not fms:
+        return results
+    cohort_obs, cohort_fc = max(oms), max(fms)
+    for r in results:
+        if r.get("status") in ("OPEN_ERROR", "CORRUPT", "STALE_COLLECTOR"):
+            continue
+        om, fm = _parse_ts(r.get("obs_max")), _parse_ts(r.get("fc_max"))
+        if om is None or fm is None:
+            continue
+        obs_lag = (cohort_obs - om).total_seconds() / 3600.0
+        fc_lag = (cohort_fc - fm).total_seconds() / 3600.0
+        if obs_lag > lag_h and fc_lag > lag_h:
+            r["status"] = "STALE_COLLECTOR"
+            r.setdefault("issues", []).append(
+                f"recency: obs {obs_lag:.1f}h / fc {fc_lag:.1f}h behind "
+                f"cohort (> {lag_h:.0f}h) — dead/stalled weather collector, "
+                f"NOT a market gap")
+    return results
+
+
 def duckdb_coverage(duckdb_dir: Path) -> list:
     dbs = sorted(glob(str(duckdb_dir / "*.duckdb")))
     if not dbs:
@@ -304,6 +349,8 @@ def main():
         sys.exit(1)
 
     results = [analyze_city(Path(p)) for p in dbs]
+    apply_recency_stale(results)
+
     if args.json:
         print(json.dumps(results, indent=2, default=str))
         return

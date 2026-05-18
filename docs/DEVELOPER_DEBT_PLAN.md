@@ -156,7 +156,7 @@ real slippage; D1–D15 Acceptances closeable.
 | D12.1/.2/.3/.5 | 4 | yes | 🔴 |
 | D13.1–.4 | 4 | yes | 🔴 |
 | **D16** (per-city path / red tests) | post-audit | no | 🟢 done 2026-05-18 — FIX (not retire); suite 103/103 |
-| **D17** (collector-health: freshness axis) | post-audit | core done / calibrate D6 | 🟡 2026-05-18 — STALE_COLLECTOR detector built+verified (lagos; {OK:50,STALE:1}; 4/4, suite 107) + GATE/runbook reframed; open = lagos VPS restart + MARKET_GAP thresholds post-D6 |
+| **D17** (collector-health: freshness axis) | post-audit | core done / calibrate D6 | 🟡 2026-05-18 — STALE_COLLECTOR 2 rules (never-redeployed + cross-city recency) built+verified ({OK:44,STALE:7}; 8/8, suite 111) + GATE/runbook reframed; open = VPS fix (Americas weather + lagos) + MARKET_GAP/fine thresholds post-D6 |
 | **D18** (wire derived signals → training features) | post-audit | **value gated by D6** | 🔴 surfaced 2026-05-18 — L2 scalars / midday / NO / obs_source not yet model inputs (build deferred to D6 by design) |
 
 > D16/D17 surfaced by the 2026-05-18 doc audit, NOT regressions of it

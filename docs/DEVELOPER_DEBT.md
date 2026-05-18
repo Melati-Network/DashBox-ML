@@ -782,21 +782,35 @@ permanently-red tests in `main`. Calendar-decoupled (not D6-gated).
 
 ## D17 — Collector-health gaps + misplaced audit doc 🟡 (2026-05-18)
 
-**DETECTOR BUILT (calendar-decoupled core done); remaining = a VPS
-restart + post-D6 calibration.** `analyze_ingestion` now emits a
-calibration-free **`STALE_COLLECTOR`** verdict + a `[FAIL]` GATE footer:
-a collector that produced data but NEVER emitted the post-redeploy
-schema (`obs_valid_time` **and** `forecast_content_hash` both
-all-NULL/ABSENT while `obs>0`) — keyed on obs/forecast freshness, NOT
-ticks. **Verified on real data: `lagos → STALE_COLLECTOR`, breakdown
-`{OK:50, STALE_COLLECTOR:1}` — zero false positives** (the 50 healthy
-cities, e.g. oVT 178/448 & fcHash 15/25, are not flagged); previously
-lagos was silently mislabelled `NO_RESOLUTION`. Deterministic tests
-`tests/test_d17_stale_collector.py` 4/4; full suite 107 passed.
-**Still open:** (a) **restart the `lagos` collector on the VPS**
-(maintainer action, like D7's re-pull); (b) an explicit `MARKET_GAP`
-verdict + recency/lag thresholds — deliberately **post-D6 calibration**
-(the diurnal-cycle operator caveat is already in `WEEKLY_MAINTENANCE`).
+**DETECTOR BUILT — two complementary STALE_COLLECTOR rules; remaining =
+a VPS restart + post-D6 fine-calibration.** `analyze_ingestion` now
+flags `STALE_COLLECTOR` (+ `[FAIL]` GATE footer), keyed on obs/forecast
+freshness, NOT ticks, via TWO rules:
+1. **Never-redeployed (calibration-free):** `obs_valid_time` **and**
+   `forecast_content_hash` both all-NULL/ABSENT while `obs>0` (the
+   long-dead `lagos`-type — never got the schema redeploy).
+2. **Recency (cross-city, conservative):** newest obs **and** newest
+   forecast both lag the **cohort max by > 6 h** (`apply_recency_stale`)
+   — a *recently* stalled weather collector that rule 1 misses.
+
+**Real-world evidence (VPS `dashbox_monitor.py`, 2026-05-18 15:01 UTC):**
+the monitor showed `Healthy:0` because it (wrongly) treats `TICK_QUIET`
+as unhealthy — but 33 cities had **fresh obs/fc (O_AGE<16 m, FC 2 h)**
+in a normal market gap (benign), while ~17 **Americas/Pacific** cities
++ lagos had obs/forecast **stale 8–14 h** (lagos 65 h). This is a
+**timezone-clustered weather-collection outage, independent of the
+no-market gap** (proven: the 33 stayed fresh through the same gap → a
+single Open-Meteo endpoint argument means a partial outage ⇒ collector
+bug, not the weather server). Rule 1 alone caught only lagos; **rule 2
+now catches the whole stale cohort** — verified on the synced data:
+`{OK:44, STALE_COLLECTOR:7}` (atlanta, buenos-aires, lagos, miami, nyc,
+sao-paulo, toronto), **zero EMEA/Asia false-positives**. Tests
+`tests/test_d17_stale_collector.py` **8/8**; full suite **111 passed**.
+**Still open:** (a) **VPS-side fix/restart** of the Americas weather
+fetch + the `lagos` collector (maintainer action — under investigation
+on the VPS); (b) an explicit `MARKET_GAP` verdict + fine lag-threshold
+calibration — deliberately **post-D6** (operator caveat already in
+`WEEKLY_MAINTENANCE`).
 Original analysis kept below.
 
 From the doc audit (M5) + the 2026-05-18 raw-data investigation. The
@@ -866,19 +880,20 @@ market windows; cross-ref **D6**.
 - ✅ Daily-cycle + freshness axis established from data (this section).
 
 ### Status of each piece
-- ✅ **`STALE_COLLECTOR` verdict DONE** — `analyze_ingestion`
-  (calibration-free: `obs_valid_time` **and** `forecast_content_hash`
-  both all-NULL/ABSENT while `obs>0`), keyed on obs/fc freshness, never
-  ticks; `[FAIL]` GATE footer; excludes-from-training guidance.
-  Real-data verified (lagos; `{OK:50, STALE_COLLECTOR:1}`, 0 false
-  positives) + `tests/test_d17_stale_collector.py` 4/4 + suite 107.
-- ✅ **GATE-pass / runbook reframed** — diurnal-cycle caveat added to
-  `WEEKLY_MAINTENANCE.md` Step 2 (judge by obs/fc freshness, not
-  tick/span); D6 reframed to market-windows (above).
+- ✅ **`STALE_COLLECTOR` rule 1 DONE (calibration-free)** —
+  `obs_valid_time` **and** `forecast_content_hash` both all-NULL/ABSENT
+  while `obs>0`; `[FAIL]` GATE footer; excludes-from-training guidance.
+- ✅ **`STALE_COLLECTOR` rule 2 DONE (recency, cross-city)** —
+  `apply_recency_stale`: obs **and** fc both > 6 h behind cohort max.
+  Catches the 2026-05-18 Americas outage rule 1 missed. Verified:
+  `{OK:44, STALE_COLLECTOR:7}`, 0 EMEA/Asia false-positives;
+  `tests/test_d17_stale_collector.py` **8/8**; suite **111**.
+- ✅ **GATE-pass / runbook reframed** — diurnal-cycle caveat in
+  `WEEKLY_MAINTENANCE.md` Step 2; D6 reframed to market-windows.
 - ✅ chicago reclassified benign; orphan doc relocated (M5).
-- ⏳ **`MARKET_GAP` explicit verdict + recency/lag thresholds** —
-  deliberately **post-D6 calibration** (an automatic recency rule needs
-  calibrated lag bounds; the operator caveat covers it meanwhile).
+- ⏳ **Explicit `MARKET_GAP` verdict + fine lag-threshold calibration**
+  — deliberately **post-D6** (6 h is a safe wide bound now; the
+  operator caveat covers the rest meanwhile).
 - ⏳ **Maintainer action:** restart the `lagos` collector on the VPS
   (like D7's re-pull). chicago: none — benign.
 
