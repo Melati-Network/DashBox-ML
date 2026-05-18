@@ -780,7 +780,24 @@ reason pointing here so the suite is honest (101 pass + 2 known-xfail).
 to the post-D1/D2/D4 contract with a green deterministic test; no
 permanently-red tests in `main`. Calendar-decoupled (not D6-gated).
 
-## D17 — Collector-health gaps + misplaced audit doc 🔴 (surfaced 2026-05-18)
+## D17 — Collector-health gaps + misplaced audit doc 🟡 (2026-05-18)
+
+**DETECTOR BUILT (calendar-decoupled core done); remaining = a VPS
+restart + post-D6 calibration.** `analyze_ingestion` now emits a
+calibration-free **`STALE_COLLECTOR`** verdict + a `[FAIL]` GATE footer:
+a collector that produced data but NEVER emitted the post-redeploy
+schema (`obs_valid_time` **and** `forecast_content_hash` both
+all-NULL/ABSENT while `obs>0`) — keyed on obs/forecast freshness, NOT
+ticks. **Verified on real data: `lagos → STALE_COLLECTOR`, breakdown
+`{OK:50, STALE_COLLECTOR:1}` — zero false positives** (the 50 healthy
+cities, e.g. oVT 178/448 & fcHash 15/25, are not flagged); previously
+lagos was silently mislabelled `NO_RESOLUTION`. Deterministic tests
+`tests/test_d17_stale_collector.py` 4/4; full suite 107 passed.
+**Still open:** (a) **restart the `lagos` collector on the VPS**
+(maintainer action, like D7's re-pull); (b) an explicit `MARKET_GAP`
+verdict + recency/lag thresholds — deliberately **post-D6 calibration**
+(the diurnal-cycle operator caveat is already in `WEEKLY_MAINTENANCE`).
+Original analysis kept below.
 
 From the doc audit (M5) + the 2026-05-18 raw-data investigation. The
 orphan `AUDIT_REPORT_EDGE_v2.md` is relocated (Progress below); its
@@ -848,24 +865,28 @@ market windows; cross-ref **D6**.
   collector) — no action needed.
 - ✅ Daily-cycle + freshness axis established from data (this section).
 
-### Implementation suggestion (remaining; calendar-decoupled to BUILD,
-### thresholds calibrate post-D6)
-- `analyze_ingestion.analyze_city`: add `STALE_COLLECTOR` (obs **and**
-  fc not advancing / ≪ cross-city median, or `obs_valid_time`/`fc_hash`
-  all-zero on recent rows) and `MARKET_GAP` (benign) verdicts; keyed on
-  obs/fc freshness, **never on ticks**. `STALE_COLLECTOR` excludes the
-  city from training/GATE; `MARKET_GAP` is INFO only.
-- Reframe the GATE-pass criteria + `WEEKLY_MAINTENANCE.md`: "a daily
-  ~02:00–16:00 UTC no-tick window is NORMAL; judge collector health by
-  obs/forecast freshness, not tick/span advancement."
-- Maintainer action (VPS-side, like D7's re-pull): **restart the
-  `lagos` collector**. (chicago: none — benign.)
+### Status of each piece
+- ✅ **`STALE_COLLECTOR` verdict DONE** — `analyze_ingestion`
+  (calibration-free: `obs_valid_time` **and** `forecast_content_hash`
+  both all-NULL/ABSENT while `obs>0`), keyed on obs/fc freshness, never
+  ticks; `[FAIL]` GATE footer; excludes-from-training guidance.
+  Real-data verified (lagos; `{OK:50, STALE_COLLECTOR:1}`, 0 false
+  positives) + `tests/test_d17_stale_collector.py` 4/4 + suite 107.
+- ✅ **GATE-pass / runbook reframed** — diurnal-cycle caveat added to
+  `WEEKLY_MAINTENANCE.md` Step 2 (judge by obs/fc freshness, not
+  tick/span); D6 reframed to market-windows (above).
+- ✅ chicago reclassified benign; orphan doc relocated (M5).
+- ⏳ **`MARKET_GAP` explicit verdict + recency/lag thresholds** —
+  deliberately **post-D6 calibration** (an automatic recency rule needs
+  calibrated lag bounds; the operator caveat covers it meanwhile).
+- ⏳ **Maintainer action:** restart the `lagos` collector on the VPS
+  (like D7's re-pull). chicago: none — benign.
 
-**Acceptance.** GATE distinguishes `STALE_COLLECTOR` (hard, excludes
-rows) vs `MARKET_GAP` (benign) vs `CORRUPT`, keyed on obs/forecast
-freshness; GATE-pass + runbook reframed for the diurnal cycle; D6
-expectation restated in market-windows; lagos restarted or explicitly
-tracked. Calendar-decoupled to build (thresholds post-D6).
+**Acceptance.** `STALE_COLLECTOR` (hard, excludes rows) vs `CORRUPT`
+distinguished, keyed on obs/forecast freshness — **met**; GATE-pass +
+runbook reframed for the diurnal cycle — **met**; D6 restated in
+market-windows — **met**. Remaining for 🟢: lagos restarted (VPS) +
+`MARKET_GAP` verdict/thresholds calibrated post-D6.
 
 ## D18 — Wire derived signals into the TRAINING feature set 🔴 (surfaced 2026-05-18)
 

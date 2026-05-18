@@ -56,6 +56,14 @@ def _one(conn, sql, params=()):
         return None
 
 
+def _frac_num(s):
+    """Numerator of an 'n/total' coverage string; None for ABSENT/bad."""
+    try:
+        return int(str(s).split("/")[0])
+    except (ValueError, AttributeError, IndexError):
+        return None
+
+
 def _integrity_problem(conn):
     """Return a problem string if the DB is corrupt, else None.
 
@@ -203,7 +211,30 @@ def analyze_city(db_path: Path) -> dict:
             if "midday_resolutions" in tabs else 0
 
         # ---- per-city verdict ----
-        if d["yes"] == 0:
+        # D17 STALE_COLLECTOR: a collector that produced data but NEVER
+        # emitted the post-redeploy schema (obs_valid_time AND
+        # forecast_content_hash both all-NULL/ABSENT while obs>0) is a
+        # DEAD / never-redeployed collector. Calibration-free: isolates
+        # lagos (0/178 & 0/6) without false-flagging healthy cities
+        # (e.g. 178/448 & 15/25). Keyed on obs/forecast freshness, NOT
+        # ticks — a daily ~02:00-16:00 UTC no-tick window is a NORMAL
+        # MARKET_GAP, never a fail (DEVELOPER_DEBT.md D17). A
+        # recency/lag-threshold refinement (max(obs.ts) lag) + an
+        # explicit MARKET_GAP verdict are deferred to post-D6
+        # calibration. Takes precedence over NO_TICKS/NO_RESOLUTION
+        # (those are symptoms; this is the root cause).
+        _ov = _frac_num(d.get("obs_valid_time"))
+        _fh = _frac_num(d.get("fc_hash"))
+        _stale = (d["obs"] > 0
+                  and (_ov == 0 or d.get("obs_valid_time") == "ABSENT")
+                  and (_fh == 0 or d.get("fc_hash") == "ABSENT"))
+        if _stale:
+            d["status"] = "STALE_COLLECTOR"
+            d["issues"].append(
+                f"dead/never-redeployed collector: obs_valid_time="
+                f"{d.get('obs_valid_time')} fc_hash={d.get('fc_hash')} "
+                f"(obs={d['obs']}, fc={d['fc']})")
+        elif d["yes"] == 0:
             d["status"] = "NO_TICKS"
         elif d["survives_join"] == 0:
             d["status"] = "JOIN_FAIL"        # data won't reach features
@@ -315,6 +346,18 @@ def main():
               f"quarantine + re-pull from the VPS. Runbook: "
               f"docs/WEEKLY_MAINTENANCE.md -> 'Corrupt city DB "
               f"(detect / repair)'.")
+
+    if flags.get("STALE_COLLECTOR"):
+        dead = [r["city"] for r in results
+                if r.get("status") == "STALE_COLLECTOR"]
+        print(f"\n[FAIL] STALE_COLLECTOR (dead/never-redeployed): {dead} "
+              f"-- the GATE MUST FAIL for these. obs_valid_time AND "
+              f"forecast_content_hash all-NULL while obs>0 => the collector "
+              f"never produced the post-redeploy schema. NOT a market gap "
+              f"(weather is collected independently of Polymarket markets "
+              f"-- a daily ~02:00-16:00 UTC no-tick window is NORMAL). "
+              f"Action: restart the collector on the VPS; exclude these "
+              f"cities from training until fixed. See DEVELOPER_DEBT.md D17.")
 
     # DuckDB coverage (ingested vs collected) — pre-sync awareness
     dd = duckdb_coverage(Path(args.duckdb_dir))
