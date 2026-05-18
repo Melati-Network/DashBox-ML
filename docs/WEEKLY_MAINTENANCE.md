@@ -106,6 +106,18 @@ GATE **PASSES** only if **all** hold:
 - per-city row counts look sane (no city silently empty).
 - **no city is `CORRUPT`** (nor `OPEN_ERROR`) — see *Corrupt city DB*
   below; a malformed DB must never be ingested.
+
+> ⚠️ **Diurnal-cycle caveat (D17, data-proven 2026-05-18).** Polymarket
+> weather markets resolve ≈ 02:00–04:00 UTC and the next day's markets
+> are discovered ≈ 16:00–23:00 UTC, so **every day there is a normal
+> ~02:00→16:00 UTC window with NO active market / no new ticks** while
+> obs+forecast keep flowing. Do **not** read "ticks/span didn't advance"
+> or low join% during that window as a failure. Judge **collector
+> health by obs/forecast freshness, not by ticks**. A genuine dead
+> collector (e.g. `lagos`) shows obs **and** forecast frozen / far below
+> the cross-city baseline — that is the real fail signal. Until the
+> D17 `STALE_COLLECTOR`/`MARKET_GAP` verdicts land, apply this caveat by
+> hand.
 - Step 1 reported `reset=0` and `failed=0` (or failures understood).
 
 ❌ **If the GATE fails: STOP. Do NOT run Step 5. Do NOT delete any

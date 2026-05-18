@@ -175,27 +175,26 @@ implemented but cannot validate anything on 1.7 d.
 market groups (audit §7 open item 1). Until then, m1/m2/m6/m7 are **not
 validated**.
 
-## D7 — Corrupt `taipei.db` (1/51 cities silently dropped) 🟡 (2026-05-17)
+## D7 — Corrupt `taipei.db` (1/51 cities silently dropped) 🟢 (2026-05-18)
 
-**PARTIALLY RESOLVED — code/runbook/quarantine done; data restore is a
-maintainer VPS re-pull (the only open piece).** Forensic finding:
-`taipei.db` is malformed at the **`ticks` b-tree root** (`Tree 4/6`,
-`PRAGMA quick_check`/read fail); the other tables read fine. **0 ticks
-rows recoverable in pure Python**, no `sqlite3` CLI on the box → local
-`.recover` of the primary table is impossible; re-pull is mandatory.
-Delivered: (a) `analyze_ingestion._integrity_problem` +
-`status="CORRUPT"` so the weekly GATE LOUDLY surfaces a malformed DB
-instead of mislabelling it `NO_TICKS` (+ a `[FAIL]` footer; fixed a
-latent `r['res']` KeyError this exposed); verified live —
-`{OK:49, NO_RESOLUTION:1, CORRUPT:1(taipei)}`. (b) `taipei.db`
-quarantined → `data/raw/_corrupt/taipei.db.corrupt-2026-05-17`
-(reversible; `data/raw` gitignored; pipeline now cleanly skips taipei).
-(c) Runbook `WEEKLY_MAINTENANCE.md` → “Corrupt city DB (detect /
-repair)” + GATE-pass criterion “no city CORRUPT”. (d) Tests
-`tests/test_d7_corrupt_db_detector.py` 3/3 (+D8 8/8). **Open:** restore
-taipei (51/51) via the documented VPS re-pull — needs VPS credentials
-(maintainer action). Status stays 🟡 until taipei is back and
-aligner+ingestion pass on it.
+**RESOLVED.** The maintainer VPS re-pull was done (2026-05-18 delta
+sync, `verified=51`); the fresh `data/raw/taipei.db` is healthy —
+**verified**: `analyze_ingestion._integrity_problem → None` (GATE shows
+taipei `OK`, not `CORRUPT`; breakdown `{OK:50, NO_RESOLUTION:1(lagos)}`,
+no `CORRUPT`), `Aligner.process_city` produces **5,946 aligned rows
+(41 cols)**. 51/51 city DBs now ingest. The earlier corrupt copy
+remains quarantined at `data/raw/_corrupt/taipei.db.corrupt-2026-05-17`
+(forensic artifact, ~22.9 MB, gitignored — safe to delete). The
+detector/runbook/tests now guard against regression.
+
+**Forensic (kept for traceability):** `taipei.db` was malformed at the
+`ticks` b-tree root (`Tree 4/6`); 0 ticks recoverable in pure Python,
+no `sqlite3` CLI → local `.recover` impossible, re-pull was mandatory
+(now done). Retained deliverables:
+`analyze_ingestion._integrity_problem` + `status="CORRUPT"` (weekly
+GATE surfaces a malformed DB instead of mislabelling `NO_TICKS`; fixed
+a latent `r['res']` KeyError); `WEEKLY_MAINTENANCE.md` "Corrupt city DB"
+runbook + GATE criterion; `tests/test_d7_corrupt_db_detector.py` 3/3.
 
 **What.** `taipei`: `database disk image is malformed` in both aligner and
 ingestion. The synced/archived `data/raw/taipei.db` is corrupt.
@@ -783,42 +782,90 @@ permanently-red tests in `main`. Calendar-decoupled (not D6-gated).
 
 ## D17 — Collector-health gaps + misplaced audit doc 🔴 (surfaced 2026-05-18)
 
-From the doc audit (M5). `data/raw/AUDIT_REPORT_EDGE_v2.md`
-(2026-05-17) is an **orphan**: it lives under gitignored `data/raw/`
-(invisible on GitHub, mixed with data, beside the quarantined corrupt
-DB) and is not tracked anywhere. Its taipei finding became **D7**, but
-two other findings are **not tracked anywhere**:
+From the doc audit (M5) + the 2026-05-18 raw-data investigation. The
+orphan `AUDIT_REPORT_EDGE_v2.md` is relocated (Progress below); its
+taipei finding is now **D7 🟢**. The substance of D17 is the GATE's
+collector-health philosophy, which the fresh data proved is wrong.
 
-1. **`lagos` — DEAD COLLECTOR**: `obs_valid_time` 0.0%,
-   `forecast_content_hash` 0.0%, observations stale ~25 h, forecasts
-   ~26 h old; ticks still flowing but no fresh obs/forecast. Needs a
-   VPS collector restart (maintainer action, like D7's re-pull).
-2. **`chicago` — TICK_QUIET**: last tick ~12 h old while observations
-   keep flowing — likely a dropped Polymarket WS subscription / expired
-   market. Needs investigation.
+### Data-proven daily market cycle (raw DB, 2026-05-18 UTC)
+Polymarket weather markets follow a **diurnal cycle**, NOT continuous
+trading:
+- A day-H market is **discovered ≈ H-1 16:00–23:00 UTC** (staggered by
+  each city's local timezone) and trades into early UTC of day H.
+- It **resolves ≈ H 02:00–04:00 UTC**. Evidence: on 2026-05-18 there
+  were **40 traded `target_date=2026-05-18` markets across 34 cities**
+  (ticks 250–5875 each, **0 empty**), the **last tick of the whole day
+  was 02:23:48 UTC**, then **no ticks for the rest of the day**.
+- ⇒ There is a **normal ~02:00→16:00 UTC daily window with no active
+  market / no ticks**, every day, for all cities.
+- **Observations & forecasts are decoupled from market presence**: on
+  the same 2026-05-18, obs continued to **10:35 UTC** and forecasts to
+  **09:58 UTC** — ~7–8 h *after* the last tick. (Earlier "constant
+  ~450 obs / ~25 fc per city regardless of tick volume; chicago 70
+  ticks → obs 453" reinforces this.)
+- ⚠️ **Honest caveat:** the obs cut-off at 2026-05-18T10:35 UTC is
+  most likely the **sync/snapshot boundary**, not a collector halt;
+  fully confirming needs the sync time or a VPS-side
+  `MAX(timestamp)`. It does not change the conclusion (obs alive 8 h
+  past the last tick on the same day).
 
-The weekly GATE (`analyze_ingestion.py`) now detects **CORRUPT** (D7)
-but has **no dead-collector / tick-quiet detector** — so lagos/chicago
-class issues pass the GATE silently.
+**Consequence:** a GATE/detector that treats "no recent ticks" as a
+failure would **false-fail ~14 h every day across 51 cities**. The
+current `analyze_ingestion` GATE-pass criteria ("span advanced",
+"no city silently empty", join% not collapsed) implicitly assume
+continuous markets and are **mis-framed** for this venue.
+
+### Correct design — freshness axis, 3 verdicts
+The liveness axis must be **obs/forecast freshness, NOT tick
+advancement** (proven decoupled):
+- **`STALE_COLLECTOR`** (hard; exclude that city's rows from
+  training/GATE): obs **and** forecast frozen / far below the
+  cross-city baseline / not advancing. *Empirical exemplar:* **`lagos`**
+  — obs **178** & fc **6** vs the ~**450** & ~**25** baseline, `+0` on
+  the 2026-05-18 sync, `obs_valid_time`/`fc_hash` `0%` (pre-redeploy),
+  span 0.68 d → a fully dead collector process, never restarted. This
+  is the **only** genuine dead collector.
+- **`MARKET_GAP`** (benign — INFO, never a GATE-fail): ticks
+  sparse/absent **but** obs+forecast at baseline & advancing — the
+  normal daily gap. *Exemplars:* chicago (70 new ticks, obs 453 fresh),
+  mexico-city (join 10 %, obs 448 fresh). The old
+  `AUDIT_REPORT_EDGE_v2` "chicago TICK_QUIET → investigate WS" was a
+  **mis-diagnosis** (obs were flowing → it was a market gap, not a
+  collector fault).
+- **`CORRUPT`** — existing D7 detector, unchanged.
+
+### D6 reframing (consequence)
+"≥ ~80 days" must be counted in **market-coverage windows, not
+calendar days**: each UTC day yields only the discover→resolve trading
+window (often a few hours), so wall-clock to reach D6 is materially
+longer than 80 days. Recompute the D6 expectation from accumulated
+market windows; cross-ref **D6**.
 
 ### Progress
-- ✅ **Orphan report relocated (2026-05-18, audit M5):**
-  `data/raw/AUDIT_REPORT_EDGE_v2.md` → `docs/archive/` (both gitignored
-  — no git impact; superseded by D7 + this item). The doc no longer
-  pollutes the data dir.
+- ✅ Orphan `AUDIT_REPORT_EDGE_v2.md` relocated → `docs/archive/`
+  (M5, 2026-05-18; superseded by D7+this item).
+- ✅ chicago **reclassified** as a benign `MARKET_GAP` (not a dead
+  collector) — no action needed.
+- ✅ Daily-cycle + freshness axis established from data (this section).
 
-### Implementation suggestion (remaining)
-- Add a `STALE_COLLECTOR` / `TICK_QUIET` verdict to
-  `analyze_ingestion.analyze_city` (e.g. `obs_valid_time`/`fc_hash`
-  all-zero on recent rows, or `max(tick_ts)` lag ≫ obs lag) analogous
-  to the D7 `CORRUPT` detector, surfaced in the GATE-pass criteria.
-- Track lagos restart / chicago investigation as maintainer actions
-  (VPS-side, like D7).
+### Implementation suggestion (remaining; calendar-decoupled to BUILD,
+### thresholds calibrate post-D6)
+- `analyze_ingestion.analyze_city`: add `STALE_COLLECTOR` (obs **and**
+  fc not advancing / ≪ cross-city median, or `obs_valid_time`/`fc_hash`
+  all-zero on recent rows) and `MARKET_GAP` (benign) verdicts; keyed on
+  obs/fc freshness, **never on ticks**. `STALE_COLLECTOR` excludes the
+  city from training/GATE; `MARKET_GAP` is INFO only.
+- Reframe the GATE-pass criteria + `WEEKLY_MAINTENANCE.md`: "a daily
+  ~02:00–16:00 UTC no-tick window is NORMAL; judge collector health by
+  obs/forecast freshness, not tick/span advancement."
+- Maintainer action (VPS-side, like D7's re-pull): **restart the
+  `lagos` collector**. (chicago: none — benign.)
 
-**Acceptance.** GATE flags dead-collector and tick-quiet cities
-distinctly; the orphan doc is relocated/retired; lagos & chicago
-resolved or explicitly tracked. Calendar-decoupled (collector-side;
-overlaps the D7 maintainer-action class).
+**Acceptance.** GATE distinguishes `STALE_COLLECTOR` (hard, excludes
+rows) vs `MARKET_GAP` (benign) vs `CORRUPT`, keyed on obs/forecast
+freshness; GATE-pass + runbook reframed for the diurnal cycle; D6
+expectation restated in market-windows; lagos restarted or explicitly
+tracked. Calendar-decoupled to build (thresholds post-D6).
 
 ## D18 — Wire derived signals into the TRAINING feature set 🔴 (surfaced 2026-05-18)
 

@@ -143,7 +143,7 @@ real slippage; D1–D15 Acceptances closeable.
 | D14 unit fix (doc) | 0 | no | 🟢 done |
 | D10 | 1 | no | 🟢 done (6/6 asserts, ~10s; regression gate live) |
 | D8 | 1 | no | 🟢 done (snapshot + staleness guard; 8/8 tests) |
-| D7 | 1 | no | 🟡 detector+runbook+quarantine+tests done; taipei re-pull (VPS creds) open |
+| D7 | 1 | no | 🟢 done 2026-05-18 — taipei re-pulled & verified (aligner 5,946 rows; GATE OK, no CORRUPT) |
 | D14 (code) | 1 | no (tuning→4) | 🟢 done (cost_model; fusion≡backtest; 7/7 + regression) |
 | D4 | 1 | no | 🟢 done (feature_policy.py single source; 6/6 + regression) |
 | D5 | 1 | no | 🟢 done (inference corr guard recorded+suppressible; 3/3) |
@@ -156,7 +156,7 @@ real slippage; D1–D15 Acceptances closeable.
 | D12.1/.2/.3/.5 | 4 | yes | 🔴 |
 | D13.1–.4 | 4 | yes | 🔴 |
 | **D16** (per-city path / red tests) | post-audit | no | 🟢 done 2026-05-18 — FIX (not retire); suite 103/103 |
-| **D17** (collector-health + orphan doc) | post-audit | no | 🔴 surfaced 2026-05-18 — GATE detector + lagos/chicago |
+| **D17** (collector-health: freshness axis, 3-verdict) | post-audit | build now / calibrate D6 | 🔴 2026-05-18 — data-proven diurnal market cycle; GATE must key on obs/fc freshness not ticks; lagos = only real dead collector (chicago benign); orphan relocated ✅ |
 | **D18** (wire derived signals → training features) | post-audit | **value gated by D6** | 🔴 surfaced 2026-05-18 — L2 scalars / midday / NO / obs_source not yet model inputs (build deferred to D6 by design) |
 
 > D16/D17 surfaced by the 2026-05-18 doc audit, NOT regressions of it
