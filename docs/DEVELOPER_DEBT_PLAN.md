@@ -155,6 +155,12 @@ real slippage; D1–D15 Acceptances closeable.
 | D6 | 4 | **yes (pure)** | 🔴 |
 | D12.1/.2/.3/.5 | 4 | yes | 🔴 |
 | D13.1–.4 | 4 | yes | 🔴 |
+| **D16** (per-city path / red tests) | post-audit | no | 🔴 surfaced 2026-05-18 — decide retire-vs-fix |
+| **D17** (collector-health + orphan doc) | post-audit | no | 🔴 surfaced 2026-05-18 — GATE detector + lagos/chicago |
+
+> D16/D17 surfaced by the 2026-05-18 doc audit, NOT regressions of it
+> (proven: the 2 red tests fail identically at `87ea1c2`, pre-doc-work;
+> no test reads the moved docs). Calendar-decoupled, not D6-blocking.
 
 **Critical path to a trustworthy first trade:**
 D13.5 → D10 → D14(code) → D15 → D11 → D3 → **D6 wait** → D12.3 +

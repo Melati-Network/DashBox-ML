@@ -721,6 +721,83 @@ unblocks **D12.4** (BUY_NO) measurement, feeds **D11** (book/slippage),
 needs the same care as the leakage audit; gated by **D6** for
 significance, and **D7** (taipei corrupt DB excluded).
 
+## D16 — Per-city path broken; its tests encode a removed contract 🔴 (surfaced 2026-05-18)
+
+**Surfaced by the doc audit, NOT a regression of it.** Two tests fail
+**identically at `87ea1c2`** (before any of this session's doc work)
+and on current `main` — proven by re-running them on the pre-doc
+commit. No test reads the moved docs; the doc overhaul introduced zero
+regressions. Recorded here for honest tracking (no fix now).
+
+### Evidence
+1. `tests/test_inference_percity.py::test_city_inference_engine_smoke`
+   (`:79`): `AssertionError: assert 'fusion_score' in Index([...])`.
+   The test asserts a `fusion_score` column that **D2 deliberately
+   removed** (heuristic multiplicative fusion → EEE net_edge/EV/Kelly).
+   Same class as the legacy backtest-gate test rewritten under D14:
+   the test encodes an obsolete contract.
+2. `tests/test_training_percity.py::test_city_trainer_deterministic`:
+   `LightGBMError: number of features in data (74) is not the same as
+   it was in training data (73)` — a real off-by-one feature-count
+   bug in the **per-city** trainer/inference path (likely the per-city
+   path does not apply the D4 `feature_policy` / imputation feature set
+   consistently between fit and predict).
+
+### Why it matters / context
+The **per-city path is non-primary**: `FusionEngine` is global-only and
+`scripts/run_inference.py` raises `NotImplementedError` for
+`model_scope=="per_city"` (see `ARCHITECTURE.md` §3). But red tests in
+the repo are a real hygiene defect and mask future regressions in the
+global path's shared code (trainer/feature policy).
+
+### Decision required (do NOT silently fix)
+Either (a) **retire** the per-city path + its tests (delete/skip
+`city_engine`/`city_trainer` + `test_*_percity.py`) if per-city is not
+on the roadmap, OR (b) **fix** per-city to the current contract
+(drop the `fusion_score` assertion; resolve the 73/74 feature
+mismatch via the single `feature_policy`/imputation source). Decide
+per product intent; until then mark the 2 tests `xfail` with a
+reason pointing here so the suite is honest (101 pass + 2 known-xfail).
+
+**Acceptance.** Per-city path either removed (with its tests) or fixed
+to the post-D1/D2/D4 contract with a green deterministic test; no
+permanently-red tests in `main`. Calendar-decoupled (not D6-gated).
+
+## D17 — Collector-health gaps + misplaced audit doc 🔴 (surfaced 2026-05-18)
+
+From the doc audit (M5). `data/raw/AUDIT_REPORT_EDGE_v2.md`
+(2026-05-17) is an **orphan**: it lives under gitignored `data/raw/`
+(invisible on GitHub, mixed with data, beside the quarantined corrupt
+DB) and is not tracked anywhere. Its taipei finding became **D7**, but
+two other findings are **not tracked anywhere**:
+
+1. **`lagos` — DEAD COLLECTOR**: `obs_valid_time` 0.0%,
+   `forecast_content_hash` 0.0%, observations stale ~25 h, forecasts
+   ~26 h old; ticks still flowing but no fresh obs/forecast. Needs a
+   VPS collector restart (maintainer action, like D7's re-pull).
+2. **`chicago` — TICK_QUIET**: last tick ~12 h old while observations
+   keep flowing — likely a dropped Polymarket WS subscription / expired
+   market. Needs investigation.
+
+The weekly GATE (`analyze_ingestion.py`) now detects **CORRUPT** (D7)
+but has **no dead-collector / tick-quiet detector** — so lagos/chicago
+class issues pass the GATE silently.
+
+### Implementation suggestion (not done)
+- Relocate the orphan report out of `data/raw/` (→ `docs/archive/`,
+  gitignored, or delete — it is superseded by D7 + this item).
+- Add a `STALE_COLLECTOR` / `TICK_QUIET` verdict to
+  `analyze_ingestion.analyze_city` (e.g. `obs_valid_time`/`fc_hash`
+  all-zero on recent rows, or `max(tick_ts)` lag ≫ obs lag) analogous
+  to the D7 `CORRUPT` detector, surfaced in the GATE-pass criteria.
+- Track lagos restart / chicago investigation as maintainer actions
+  (VPS-side, like D7).
+
+**Acceptance.** GATE flags dead-collector and tick-quiet cities
+distinctly; the orphan doc is relocated/retired; lagos & chicago
+resolved or explicitly tracked. Calendar-decoupled (collector-side;
+overlaps the D7 maintainer-action class).
+
 ---
 
 ## Done / implemented (kept for traceability)
