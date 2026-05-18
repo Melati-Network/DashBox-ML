@@ -214,6 +214,7 @@ One authoritative home per topic (no duplication, no stale "canonical"):
 | Deferred work — what & why, evidence | [`docs/DEVELOPER_DEBT.md`](docs/DEVELOPER_DEBT.md) |
 | Order, phases, dates, live status | [`docs/DEVELOPER_DEBT_PLAN.md`](docs/DEVELOPER_DEBT_PLAN.md) |
 | Strategy north-star (conceptual only) | [`docs/EEE_v1.3.md`](docs/EEE_v1.3.md) |
+| What the model learns / sources / "done" criteria | [`docs/parameter.md`](docs/parameter.md) |
 | Operations runbook | [`docs/WEEKLY_MAINTENANCE.md`](docs/WEEKLY_MAINTENANCE.md) |
 | Agent roles / process | `docs/ROLE_*.md`, `AGENTS.md` |
 | Weekly report template | `docs/WEEKLY_REPORT_TEMPLATE.md` |

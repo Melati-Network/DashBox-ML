@@ -9,6 +9,7 @@
 > | You want… | Read |
 > |---|---|
 > | As-built architecture / decision engine | **`ARCHITECTURE.md`** |
+> | What the model learns / sources / "done" criteria | **`parameter.md`** |
 > | What's deferred, why, evidence | **`DEVELOPER_DEBT.md`** |
 > | Order, phases, dates, status | **`DEVELOPER_DEBT_PLAN.md`** |
 > | Operations (sync/GATE/ingest/backup) | **`WEEKLY_MAINTENANCE.md`** |

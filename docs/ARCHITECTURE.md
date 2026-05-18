@@ -10,6 +10,8 @@
 >   **`DEVELOPER_DEBT.md`** + **`DEVELOPER_DEBT_PLAN.md`** (authoritative
 >   for phase/status — this file does not restate it).
 > - *Strategy rationale / north-star* → the conceptual EEE design doc.
+> - *What the model learns, from which sources, expected outcome,
+>   learning timeline, minimum "done" criteria* → **`parameter.md`**.
 > - *Operations* (sync, GATE, ingest, backup, prune) →
 >   **`WEEKLY_MAINTENANCE.md`**.
 >
