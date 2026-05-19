@@ -1056,6 +1056,79 @@ market-present-fault cases, both D17 rules — **met** (9 tests, suite
 `C1`(⚪)/`C5`/`X1`. Only the fine `lag_h` threshold stays **D6**-gated
 (6 h is a safe wide bound now; same stance as D17).
 
+## D20 — Day-30 pre-registered diagnostic checkpoint + regime half-life probe 🔴 (surfaced 2026-05-19)
+
+**Surfaced by user consultation (auditor), 2026-05-19; markets resume
+~2026-05-21.** The concern raised is methodologically sharp and is
+recorded here so it is neither lost nor allowed to erode D6: **the
+80-day D6 target is a *statistical-power* argument, and it silently
+assumes the process is *stationary* across those 80 days.** Polymarket
+weather-market microstructure / resolution behaviour can shift on a
+shorter horizon; if the regime half-life < the window, *more* data
+does **not** help — the model becomes a blend of dead regimes, optimal
+for none. There are therefore **two clocks pulling opposite ways**:
+the power clock (longer ⇒ tighter CI ⇒ can the edge even be measured —
+argues ≥80) and the stationarity clock (if half-life < window, longer
+⇒ worse — argues short/rolling). "30 vs 80 days" is the wrong framing.
+
+**Why this does NOT move D6 (the standing rule is intact).** D6
+(≥~80 market-coverage days) remains the **sole** bar for any
+deployment / capital / value claim. With 8 models, many feature
+groups, threshold/Kelly tuning, the researcher degrees-of-freedom are
+large vs 30 grouped days; a point estimate at day-30 is structurally
+overfit-optimistic (this debt's relation to the audit standing rule:
+feature breadth / value on < D6 data = zero validated value). D20 does
+**not** lower that bar — it adds an **honest early *diagnostic*** whose
+deliverable is explicitly **not** a go/no-go on profitability.
+
+**The pre-registered Day-30 checkpoint (deliverable = diagnostics):**
+1. **Pipeline integrity on *real* data** — firewall holds (no
+   leak/price col reaches an outcome model), `(city,target_date)`
+   split disjoint, `merge_asof` 1:1 on real D11/D15 parquet, GATE
+   (D17/D19) behaves on real market-gaps. Sufficient at 30 days.
+   Claim supported: *"the machine is correct"*, **not** *"profitable"*.
+2. **Edge as a CI, not a point** — hit-rate / Brier / calibration
+   reported **with their (wide) confidence interval** against the
+   breakeven line (spread + cost, per **D14**/**D3** net-edge). The
+   *only* actionable "green" reading is **CI lower bound > breakeven**
+   (rare at 30 days, but decisive if it occurs). A CI straddling zero
+   is itself an objective result — "not yet distinguishable from
+   noise" — never reported as a performance number (**D10** rule).
+3. **Regime half-life probe** — rolling sub-window backtest measuring
+   how fast feature-importance / calibration drift. This is the single
+   highest-value thing 30 days buys: it **retunes the value of the
+   80-day target itself**. If empirical half-life ≈ 25 d, the correct
+   architecture is a **short rolling-retrain** model and the goal
+   becomes "80 days to *measure stability & pick window length*", not
+   "80 days then train one static model" — a direct input to **D13**.
+
+**Anti-contamination (garden-of-forking-paths).** The eval protocol
+(metrics, splits, no tuning on the held-out tail) must be
+**pre-registered and locked BEFORE** the day-30 look, so looking early
+does not fit the validation set and the eventual D6 number stays clean.
+
+**Calendar split (front-load principle).** *Buildable now
+(calendar-decoupled):* the locked pre-registration doc; the
+pipeline-integrity harness; the CI + breakeven reporter; the
+rolling-window regime-drift probe — all unit-tested on
+synthetic/rescaled data as **plumbing proof only** (never quoted as
+performance, **D10**). *Calendar-gated:* running it at day-30 and any
+interpretation; day-30 numbers are NEVER performance.
+
+**Acceptance.** *Calendar-decoupled (do now):* a committed, locked
+pre-registration spec; a coded + unit-tested diagnostic harness
+(pipeline-integrity asserts on real data), CI/breakeven reporter, and
+rolling-window half-life probe; a D10-style invariant that every
+day-30 output is labelled *diagnostic, not performance*. *At day-30
+(pre-D6, non-gating):* run it — the only actionable green is
+CI-lower > breakeven; the half-life result feeds the static-vs-rolling
+**D13** decision and informs the D6 plan. *D6 unchanged:* it remains
+the only gate for a value claim. Cross-refs: governed by **D6** (does
+not move it) & **D10** (synthetic = plumbing only); informs **D13**
+(model architecture: static vs rolling) and **D6** sequencing; uses
+**D14**/**D3** breakeven (net-edge after cost); reuses **D4** firewall
++ **D18** scaffold for the integrity checks.
+
 ---
 
 ## Done / implemented (kept for traceability)
