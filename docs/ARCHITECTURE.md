@@ -56,22 +56,60 @@ Derived, read-only side datasets (memory-bounded, incremental):
   assumption) → `data/orderbook_features/*.parquet`. Raw
   `bids_json`/`asks_json` never leave the extractor.
 
-## 2. Model zoo
+## 2. Feature & model inventory (Control Center)
 
-| Key | Type | Target | Role |
-|---|---|---|---|
-| m1_temp_regression | regression | `label_actual_temp_c` | **spine** → price-free `model_prob` via `norm.cdf` |
-| m3_return_2h | regression | `label_realized_return_2h` | return signal (trains only at ≥15 d) |
-| m4_prob_positive | binary | `label_prob_positive` | confidence gate |
-| m5_regime | multiclass | `label_regime` | regime gate |
-| m6_is_winning | binary | `label_is_winning` | EXTENDED-hold selector only |
-| m7_is_impossible | binary | `label_is_impossible` | hard FORCE_EXIT block |
-| m8_return_sign | multiclass | `label_return_2h_sign` | sign-conflict veto |
+Everything below is config-toggleable from `config/config.yaml`. Each
+pipeline run records the active toggle state in `logs/pipeline_<run_id>.log`
+so an exploration session is reproducible from the audit log alone.
 
-**m2 (`winning_bin`) is RETIRED** (D9 — near-chance group-disjoint,
-subsumed by the m1 distribution + m3; default OFF, config-toggleable).
-m1/m6/m7 (+ m2 if ever re-enabled) are **price-exogenous** per the
-single-source policy `dashbox_ml/training/feature_policy.py` (**D4**).
+### 2.1 Feature groups
+
+| Group key (`features.enabled_groups.*`) | Type | Source columns (representative) | Allowed model roles | Default | D-debt status |
+|---|---|---|---|---|---|
+| `price_microstructure` | YES-side L1 contract price | `best_bid`, `best_ask`, `bid_depth`, `ask_depth`, `mid_price`, `spread`, `spread_pct`, `depth_imbalance`, `price_velocity_1h`, `price_volatility_1h`, `price_vs_fc`, `obs_vel_x_price_vel` | **return only** (m3/m4/m5/m8) — D4 firewall | **ON** | Validated structural |
+| `weather` | Observation | `obs_temp`, `obs_humidity`, `obs_wind_kph`, `obs_apparent_temp_c`, `obs_cloudcover`, `obs_radiation`, `obs_precipitation`, `obs_pressure` | all | **ON** | Validated structural |
+| `forecast` | Forecast multi-model | `fc_ecmwf_peak`, `fc_gfs_peak`, `fc_icon_peak`, `fc_peak_hour`, `fc_low_peak_hour`, `fc_run_hour`, `fc_age_hours`, `fc_lag_hours`, `fc_hourly_*` | all | **ON** | Validated structural |
+| `cross_context` | Cross-bin / cross-city | bin-distance to forecast, peer-city deltas | all | **ON** | Validated structural |
+| `bin_specific` | Per-bin geometry | bin index, bin-edge distance, bin width | all | **ON** | Validated structural |
+| `temporal` | Calendar / time-of-day | hour-of-day, day-of-week, weekend, season | all | **ON** | Validated structural |
+
+The six baseline groups above produce the **byte-identical pre-D18
+feature matrix**. The four groups below sit behind a master switch
+`features.derived_signals_enabled` and a per-group sub-toggle in
+`features.derived_signals_groups`:
+
+| Group key (`features.derived_signals_groups.*`) | Type | Source columns | Allowed model roles | Default | D-debt status |
+|---|---|---|---|---|---|
+| `l2_microstructure` | L2 order-book compact scalars | `l2_microprice`, `l2_slip_buy`, `l2_slip_sell`, `l2_buy_filled_frac`, `l2_sell_filled_frac`, `l2_depth_bid`, `l2_depth_ask`, `l2_imbalance`, `l2_size_to_move_ask`, `l2_n_bid_levels`, `l2_n_ask_levels` | **return only** — D4 firewall | **OFF** | D11 + D18; pre-D6 = exploration only |
+| `no_side` | NO-side contract price | `no_mid`, `no_spread`, `no_is_dead_quote` | **return only** — D4 firewall | **OFF** | D15 + D18; pre-D6 = exploration only |
+| `midday_timing` | Early-elimination market-state | `midday_other_bins_elim`, `midday_minutes_since_first_elim` | **return only** — D4 firewall | **OFF** | D15 + D18; pre-D6 = exploration only |
+| `obs_provenance` | Observation data-quality | `obs_src_noaa`, `obs_src_openmeteo`, `obs_src_other`, `obs_valid_recency_min` | **all** (leak-safe) | **OFF** | D18 scaffold; safest first flip post-D6 |
+
+**Firewall (D4):** the per-group `allowed_for` is enforced by
+`dashbox_ml/training/feature_policy.py`. A `ROLE_RETURN` group can
+**never** reach an outcome (price-exogenous) model — `assert_no_banned()`
+raises at trainer entry.
+
+**Pre-D6 exploration rule:** flipping any `derived_signals_groups.*` to
+true on <D6 data produces a diagnostic run, **not** performance. The
+`.log` file emitted by `run_pipeline.py` records which toggles were on
+and what columns reached each model.
+
+### 2.2 Model zoo
+
+| Key | Type | Target | Role | Default | Sees `contract_price` / L2 / NO? |
+|---|---|---|---|---|---|
+| `m1_temp_regression` | regression | `label_actual_temp_c` | **spine** → price-free `model_prob` via `norm.cdf` | **ON** | ❌ never (price-exogenous) |
+| `m6_is_winning` | binary | `label_is_winning` | EXTENDED-hold selector only | **ON** | ❌ never |
+| `m7_is_impossible` | binary | `label_is_impossible` | hard FORCE_EXIT block | **ON** | ❌ never |
+| `m2_winning_bin` | multiclass | `label_winning_bin` | RETIRED (D9 — near-chance under group-disjoint; subsumed by m1 dist + m3) | **OFF** | ❌ never (if re-enabled) |
+| `m3_return_2h` | regression | `label_realized_return_2h` | return signal | **OFF** (enable @ ≥15 d data) | ✅ yes |
+| `m4_prob_positive` | binary | `label_prob_positive` | confidence gate | **ON** | ✅ yes |
+| `m5_regime` | multiclass | `label_regime` | regime gate | **ON** | ✅ yes |
+| `m8_return_sign` | multiclass | `label_return_2h_sign` | sign-conflict veto | **ON** | ✅ yes |
+
+`m1`/`m2`/`m6`/`m7` are **price-exogenous** per the single-source policy
+`dashbox_ml/training/feature_policy.py` (**D4**).
 
 ## 3. Training
 

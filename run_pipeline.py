@@ -5,13 +5,18 @@ Usage:
     python run_pipeline.py --stage all
     python run_pipeline.py --stage align,label,feature
     python run_pipeline.py --stage train,infer,backtest
+
+Each invocation produces two artefacts in ``logs/``:
+
+* ``pipeline_<run_id>.log``   — auditor-friendly plain text (banner,
+  per-stage captured stdout/stderr, summary footer). Share this when
+  asking the auditor to look at a run.
+* ``pipeline_<run_id>.jsonl`` — machine-readable structured events.
 """
 
 import argparse
 import logging
-import subprocess
 import sys
-import time
 from pathlib import Path
 
 from dashbox_ml.utils.structured_logging import PipelineLogger
@@ -25,40 +30,6 @@ STAGES = {
     "infer": "scripts/run_inference.py",
     "backtest": "scripts/run_backtest.py",
 }
-
-
-def run_stage(script: str, config_path: str, logger: PipelineLogger) -> int:
-    """Run a stage script and return exit code."""
-    stage_name = Path(script).stem.replace("run_", "")
-    logger.log_event(
-        event_type="stage_start",
-        message=f"Running stage: {script}",
-        stage=stage_name,
-    )
-
-    start = time.time()
-    result = subprocess.run(
-        [sys.executable, script, "--config", config_path],
-        cwd=Path(__file__).parent,
-    )
-    duration_ms = (time.time() - start) * 1000
-
-    if result.returncode != 0:
-        logger.log_event(
-            event_type="stage_failed",
-            message=f"Stage failed: {script} (exit {result.returncode})",
-            stage=stage_name,
-            duration_ms=duration_ms,
-            level=logging.ERROR,
-        )
-    else:
-        logger.log_event(
-            event_type="stage_complete",
-            message=f"Stage complete: {script}",
-            stage=stage_name,
-            duration_ms=duration_ms,
-        )
-    return result.returncode
 
 
 def main():
@@ -83,28 +54,42 @@ def main():
             logging.error(f"Unknown stage: {stage}. Available: {list(STAGES.keys())}")
             sys.exit(1)
 
+    repo_root = Path(__file__).parent
+    command = [sys.executable, "run_pipeline.py", "--stage", args.stage,
+               "--config", args.config]
+
     with PipelineLogger(log_dir=args.log_dir) as pl:
+        pl.write_banner(command=command, config_path=args.config, stages=stages)
         pl.log_pipeline_start(config={"stages": stages, "config_file": args.config})
 
         logging.info("=" * 60)
-        logging.info("DashBox-ML Phase 1 Pipeline Starting")
+        logging.info(f"DashBox-ML Phase 1 Pipeline Starting (run_id={pl.run_id})")
+        logging.info(f"  audit log: {pl.text_log_path}")
         logging.info("=" * 60)
 
         failed = False
         for stage in stages:
-            rc = run_stage(STAGES[stage], args.config, pl)
+            script = STAGES[stage]
+            pl.write_stage_header(stage=stage, script=script)
+            rc = pl.run_subprocess(
+                cmd=[sys.executable, script, "--config", args.config],
+                stage=stage,
+                cwd=repo_root,
+            )
             if rc != 0:
                 failed = True
                 break
 
+        pl.write_summary(success=not failed)
+
         if failed:
             pl.log_pipeline_end(success=False)
-            logging.error("Pipeline failed.")
+            logging.error(f"Pipeline failed. Audit log: {pl.text_log_path}")
             sys.exit(1)
         else:
             pl.log_pipeline_end(success=True)
             logging.info("=" * 60)
-            logging.info("Pipeline complete!")
+            logging.info(f"Pipeline complete! Audit log: {pl.text_log_path}")
             logging.info("=" * 60)
 
 

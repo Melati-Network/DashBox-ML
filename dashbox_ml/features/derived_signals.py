@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -73,30 +73,49 @@ def attach_derived_signals(
     enabled: bool = False,
     orderbook_dir: Optional[str] = None,
     clean_markets_dir: Optional[str] = None,
+    groups: Optional[Dict[str, bool]] = None,
 ) -> pd.DataFrame:
     """Attach the D18 derived-signal columns to a featured frame.
 
     ``enabled=False`` (default) returns ``df`` UNCHANGED (same object) —
     the breadth is deliberately D6-gated. Only when explicitly enabled
     are the D11/D15-derived columns 1:1-joined on.
+
+    ``groups`` lets the caller flip individual sub-groups independently
+    (per-feature exploration on top of the master switch). Keys:
+    ``l2_microstructure``, ``no_side``, ``midday_timing``,
+    ``obs_provenance``. Unspecified keys default to True (i.e. backward
+    compatible with the pre-control-center single-switch behaviour).
     """
     if not enabled:
         return df  # D18 OFF — identity; featured matrix byte-identical
 
+    g = dict(groups or {})
+    do_l2 = g.get("l2_microstructure", True)
+    do_no = g.get("no_side", True)
+    do_midday = g.get("midday_timing", True)
+    do_obs = g.get("obs_provenance", True)
+
     logger.warning(
         "D18: derived_signals_enabled=True — wiring D11/D15 signals into "
         "the feature matrix. Breadth on < D6 data is NOT validated (audit "
-        "standing rule); this must only be on post-D6.")
+        "standing rule); this must only be on post-D6. Sub-groups: "
+        "l2=%s no=%s midday=%s obs=%s",
+        do_l2, do_no, do_midday, do_obs)
 
     n0 = len(df)
     out = df.copy()
     cities = (set(out["city"].astype(str).unique())
               if "city" in out.columns else None)
 
-    out = _attach_l2(out, orderbook_dir, cities)
-    out = _attach_no(out, clean_markets_dir, cities)
-    out = _attach_midday(out, clean_markets_dir, cities)
-    out = _attach_obs_provenance(out)
+    if do_l2:
+        out = _attach_l2(out, orderbook_dir, cities)
+    if do_no:
+        out = _attach_no(out, clean_markets_dir, cities)
+    if do_midday:
+        out = _attach_midday(out, clean_markets_dir, cities)
+    if do_obs:
+        out = _attach_obs_provenance(out)
 
     # Hard 1:1 guarantee — a derived join must NEVER multiply rows or it
     # would corrupt the (city,target_date) group-disjoint split.

@@ -1,4 +1,16 @@
 # DashBox-ML Phase 1 Configuration
+# ════════════════════════════════════════════════════════════════════════════
+# FEATURE CONTROL CENTER lives in the `features:` block (line ~60) and the
+# `models.enabled:` block (line ~110). Toggle any group ON/OFF there to
+# explore behaviour. Every pipeline run records the active toggle state in
+# `logs/pipeline_<run_id>.log` (audit log), so an exploration session is
+# reproducible from the log alone.
+#
+# Audit standing rule: while we are < D6 (~80 days market-coverage; ≈
+# 2026-08-03), any number produced by an exploration run is DIAGNOSTIC,
+# NOT performance. Defaults are intentionally minimal. Flip ON to learn;
+# flip back OFF before quoting anything.
+# ════════════════════════════════════════════════════════════════════════════
 
 project:
   name: "dashbox-ml-phase1"
@@ -53,26 +65,40 @@ labels:
 features:
   output_name: "featured_v1.parquet"
   version: "v1"
-  
-  # Feature toggles
+
+  # ════════════════════════════════════════════════════════════════════════
+  # CONTROL CENTER — Feature Groups
+  # ════════════════════════════════════════════════════════════════════════
+  # See docs/ARCHITECTURE.md §2.1 for the full feature inventory (what each
+  # group contains, which models it reaches, and what's collected vs wired).
+  # Flip booleans to explore; every flip is logged in the run's audit .log.
+  # ════════════════════════════════════════════════════════════════════════
+
+  # ─── Baseline groups (default ON; structural, validated since v1) ──────
   enabled_groups:
-    price_microstructure: true
-    weather: true
-    forecast: true
-    cross_context: true
-    bin_specific: true
-    temporal: true
-  
-  # D18 (DEVELOPER_DEBT.md D18) — wire the D11 L2 scalars / D15 NO-side /
-  # midday-timing / obs-provenance into the TRAINING feature matrix.
-  # DEFAULT OFF — DELIBERATELY. Adding feature breadth on < D6 data is an
-  # overfit / zero-validated-value move (audit standing rule); D18's
-  # Acceptance is explicitly post-D6. While false the featured matrix is
-  # BYTE-IDENTICAL to pre-D18. The CONTRACT (feature_policy D18 firewall
-  # groups) + the join PLUMBING (features/derived_signals.py) are built
-  # NOW so the day D6 matures this is one switch, not a month of work.
-  # Flip to true ONLY post-D6, with the firewall + group-disjoint eval.
+    price_microstructure: true   # YES L1: best_bid/ask, depth, spread, mid
+    weather: true                # obs_temp/humidity/wind/pressure/...
+    forecast: true               # ecmwf/gfs/icon peaks + hourly + age
+    cross_context: true          # cross-bin, cross-city signals
+    bin_specific: true           # per-bin distance-to-temp, bin-edges
+    temporal: true               # time-of-day, day-of-week, etc.
+
+  # ─── D18 derived signal groups (default OFF; <D6 = exploration only) ───
+  # Master switch: must be true for ANY sub-group below to take effect.
+  # When false the featured matrix is BYTE-IDENTICAL to pre-D18
+  # (verified by tests/test_d10_pipeline_smoke.py and
+  # tests/test_d18_derived_signals_scaffold.py).
   derived_signals_enabled: false
+  derived_signals_groups:
+    l2_microstructure: false     # D11: microprice, slip, imbalance, depth
+                                 #      (ROLE_RETURN only — m1/m6/m7 never)
+    no_side: false               # D15: no_mid, no_spread, no_is_dead_quote
+                                 #      (ROLE_RETURN only)
+    midday_timing: false         # D15: count of other bins eliminated,
+                                 #      minutes since first elim (ROLE_RETURN)
+    obs_provenance: false        # D18: obs_src_noaa/openmeteo + recency
+                                 #      (LEAK-SAFE for every model role —
+                                 #       safest first flip post-D6)
   derived_signals:
     orderbook_dir: "D:/DashBox-ML/data/orderbook_features"   # D11 output
     clean_markets_dir: "D:/DashBox-ML/data/clean_markets"     # D15 output
@@ -86,22 +112,29 @@ features:
 
 models:
   baseline_dir: "baseline_v1"
-  
-  # Model toggles (enable as data grows)
+
+  # ════════════════════════════════════════════════════════════════════════
+  # CONTROL CENTER — Model Zoo
+  # ════════════════════════════════════════════════════════════════════════
+  # See docs/ARCHITECTURE.md §2.2 for what each model predicts, which
+  # feature groups it can consume, and the EEE role it plays.
+  # ════════════════════════════════════════════════════════════════════════
   enabled:
-    m1_temp_regression: true
+    # ─── Outcome models (price-exogenous; cannot see contract_price) ────
+    m1_temp_regression: true   # spine → norm.cdf gives per-bin model_prob
+    m6_is_winning: true        # EXTENDED-hold selector
+    m7_is_impossible: true     # HARD FORCE_EXIT block
     # D9: m2 RETIRED as a standalone target. The 39-class winning_bin
     # objective is near-chance under the group-disjoint split and is
-    # subsumed by the distributional view (m1 → per-bin model_prob =
-    # P(bin)) + m3 return; fusion has ZERO m2 dependency (D1 demoted it).
-    # Kept config-toggleable for research; default OFF — not maintained.
+    # subsumed by m1 distribution + m3 return; fusion has ZERO m2
+    # dependency. Kept config-toggleable for research; default OFF.
     m2_winning_bin: false
-    m3_return_2h: false      # Enable when >= 15 days data
-    m4_prob_positive: true
-    m5_regime: true
-    m6_is_winning: true
-    m7_is_impossible: true
-    m8_return_sign: true
+
+    # ─── Return / microstructure models (may consume contract_price) ────
+    m3_return_2h: false        # Enable when >= 15 days data
+    m4_prob_positive: true     # confidence gate
+    m5_regime: true            # regime gate
+    m8_return_sign: true       # sign-conflict veto
   
   m1_temp_regression:
     model_name: "m1_temp_regression"

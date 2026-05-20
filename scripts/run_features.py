@@ -51,6 +51,7 @@ def main():
         enabled=bool(feat_cfg.get("derived_signals_enabled", False)),
         orderbook_dir=ds_cfg.get("orderbook_dir"),
         clean_markets_dir=ds_cfg.get("clean_markets_dir"),
+        groups=feat_cfg.get("derived_signals_groups") or None,
     )
 
     factory.save(featured_df, str(output_path))
