@@ -2,11 +2,29 @@
 
 Baseline ML pipeline for the Edge Extraction Engine (EEE).
 
+## 📚 Documentation site
+
+Dokumentasi penuh (architecture, debt, edge investigation, ops, roles)
+tersedia sebagai **situs MkDocs Material** dengan navigasi, search,
+dark mode, dan diagram Mermaid + chart dari data nyata.
+
+```bash
+pip install -r requirements-docs.txt
+mkdocs serve   # preview di http://127.0.0.1:8000
+mkdocs build   # output statis ke site/  (di-.gitignore)
+```
+
+Sumber tetap `.md` di [`docs/`](docs/) — situs HTML cuma rendering;
+git diff & audit tetap di plain-text Markdown.
+
 ## Architecture
 
 ```
 Raw DBs (51 cities) → Aligner → Labels → Features → Training → Inference → Backtest
 ```
+
+> Diagram penuh (Mermaid, dengan klasifikasi source/store/proc/output) →
+> [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#1-pipeline-data--decision).
 
 ## Quick Start
 

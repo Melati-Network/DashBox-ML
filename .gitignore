@@ -66,6 +66,9 @@ desktop.ini
 # Pipeline artifacts (generated during ingestion)
 pipeline/
 
+# MkDocs static-site build output (regenerable from docs/ sources)
+site/
+
 # Operational docs (audits, plans, work reports, strategy notes) — kept
 # locally for history but NOT version-controlled. Canonical reference docs
 # (Edge_Extraction_Engine_*, ARCHITECTURE_*, ROLE_*, README, WORKLOG) stay tracked.

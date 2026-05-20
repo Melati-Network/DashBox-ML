@@ -25,34 +25,44 @@ month of engineering. The plan front-loads all calendar-decoupled work.
 
 ## Dependency DAG
 
-```
-                 ┌─────────────────────────── PURE CALENDAR ──────────────────────────┐
-                 │                                                                     │
-   D13.5 (unit)  │   D6  (≥~80d data — collector only; cannot be worked, only waited)  │
-      │          │                                  │                                  │
-      ▼          └──────────────────────────────────┼──────────────────────────────────┘
-   D14(code) ◄── corrects D2                         │
-      │                                              │
-      ▼                                              ▼
-   D10 (smoke-test oracle) ──guards──► D8, D4, D5, D14(code), D3      D12.1/.2/.3/.5
-      │                                                               D13.1–.4
-   D7 (taipei 51/51) ──┐                                                  ▲
-   D8 (registry) ──────┤                                                  │
-   D4 (feat registry) ─┤                                                  │
-   D5 (corr@inference) ┘                                                  │
-                 │                                                        │
-                 ▼                                                        │
-   D15 (clean per-market dataset) ──► D12.4 (BUY_NO) ──► D3 (RR-backtest) ┘
-                 │                         ▲
-                 ▼                         │
-   D11 (orderbook extractor + maker-fill) ─┘──► feeds D14 slippage, D3
-                 │
-                 ▼
-   D9 (m2 reframe — low priority, subsumed by D1)
+```mermaid
+flowchart TD
+    D13_5["D13.5<br/>(unit decision)"] --> D14C["D14 (code)<br/><i>corrects D2</i>"]
+    D14C --> D10["D10<br/>smoke-test oracle"]
+    D10 -.guards.-> D8["D8 registry"]
+    D10 -.guards.-> D4["D4 feat registry"]
+    D10 -.guards.-> D5["D5 corr@inference"]
+    D10 -.guards.-> D3["D3 RR-backtest"]
+
+    D7["D7 (taipei 51/51)"] --> D15["D15<br/>clean per-market dataset"]
+    D8 --> D15
+    D4 --> D15
+    D5 --> D15
+
+    D15 --> D12_4["D12.4 (BUY_NO)"]
+    D12_4 --> D3
+    D15 --> D11["D11<br/>orderbook extractor + maker-fill"]
+    D11 --> D14C
+    D11 --> D3
+    D11 --> D9["D9 (m2 reframe — subsumed by D1)"]
+
+    subgraph CAL["PURE CALENDAR (Phase 4 only)"]
+        direction TB
+        D6["D6<br/>≥~80d data<br/>collector only — cannot be worked, only waited"]
+        D12X["D12.1/.2/.3/.5"]
+        D13X["D13.1–.4"]
+    end
+    D3 -.unblocks.-> CAL
+
+    classDef cal fill:#FFEBEE,stroke:#C62828,color:#000
+    classDef done fill:#E8F5E9,stroke:#2E7D32,color:#000
+    classDef ready fill:#E3F2FD,stroke:#1565C0,color:#000
+    class D6,D12X,D13X cal
+    class D13_5,D14C,D10,D8,D4,D5,D7,D15,D11,D3,D9,D12_4 ready
 ```
 
-Read top-to-bottom = required order. D6 / the right-hand column are
-**calendar-gated** and worked only in Phase 4.
+Read top-to-bottom = required order. D6 / the right-hand "PURE CALENDAR"
+cluster are **calendar-gated** and worked only in Phase 4.
 
 ---
 

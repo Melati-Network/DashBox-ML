@@ -22,21 +22,28 @@
 
 ## 1. Pipeline (data → decision)
 
-```
-VPS collector ──(scripts/sync_vps_delta.py, delta-append)──►
-data/raw/*.db  (per-city SQLite, append-only ARCHIVE = source of truth;
-                51 cities, taipei quarantined — D7 🟡)
-   │  run_ingestion.py (incremental, dedup, drops heavy JSON)
-   ▼
-pipeline/db/*.duckdb  (training accumulator, derived)
-   │
-   ▼
-Aligner ─► Labels ─► Features ─► Multi-Trainer ─► Registry
-(dashbox_ml/aligner)  (labels)  (features)  (training/multi_trainer)
-                                                      │
-                                                      ▼
-Backtest ◄─ Decisions ◄─ FusionEngine ◄─ MultiModelInference
-(backtest/engine)        (inference/fusion)  (inference/multi_model)
+```mermaid
+flowchart TD
+    VPS["VPS collector"] -->|"sync_vps_delta.py<br/>(delta-append)"| RAW["data/raw/*.db<br/>per-city SQLite — ARCHIVE / source of truth<br/>51 cities (taipei quarantined, D7 🟡)"]
+    RAW -->|"run_ingestion.py<br/>(incremental, dedup, drops heavy JSON)"| DUCK["pipeline/db/*.duckdb<br/>training accumulator (derived)"]
+    DUCK --> ALIGN["Aligner<br/>(dashbox_ml/aligner)"]
+    ALIGN --> LBL["Labels<br/>(labels)"]
+    LBL --> FEAT["Features<br/>(features)"]
+    FEAT --> TRAIN["Multi-Trainer<br/>(training/multi_trainer)"]
+    TRAIN --> REG["Registry"]
+    REG --> INFER["MultiModelInference<br/>(inference/multi_model)"]
+    INFER --> FUS["FusionEngine<br/>(inference/fusion)"]
+    FUS --> DEC["Decisions"]
+    DEC --> BT["Backtest<br/>(backtest/engine)"]
+
+    classDef src fill:#FFF3E0,stroke:#FB8C00,color:#000
+    classDef store fill:#E8F5E9,stroke:#2E7D32,color:#000
+    classDef proc fill:#E3F2FD,stroke:#1565C0,color:#000
+    classDef out fill:#F3E5F5,stroke:#6A1B9A,color:#000
+    class VPS src
+    class RAW,DUCK,REG store
+    class ALIGN,LBL,FEAT,TRAIN,INFER,FUS proc
+    class DEC,BT out
 ```
 
 Derived, read-only side datasets (memory-bounded, incremental):

@@ -1,0 +1,13 @@
+# Documentation-build dependencies (separate from runtime requirements).
+# Used to: generate data-driven charts (matplotlib) and build the
+# MkDocs Material static site (mkdocs, mkdocs-material, pymdown-extensions).
+#
+# Install with:
+#     pip install -r requirements-docs.txt
+#
+# These are NOT needed to run the ML pipeline; only to build docs.
+
+mkdocs>=1.6
+mkdocs-material>=9.5
+pymdown-extensions>=10.7
+matplotlib>=3.7
