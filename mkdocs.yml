@@ -77,6 +77,7 @@ nav:
   - Debt:
       - Tracked debt: DEVELOPER_DEBT.md
       - Execution plan: DEVELOPER_DEBT_PLAN.md
+      - D20 day-30 protocol (locked): D20_PROTOCOL.md
   - Operations:
       - Weekly maintenance: WEEKLY_MAINTENANCE.md
       - Weekly report template: WEEKLY_REPORT_TEMPLATE.md

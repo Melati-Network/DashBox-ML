@@ -17,6 +17,8 @@ Charts produced
 * one_hot_resolution.png        — final mid per bin (1 winner, rest ≈0)
 * no_side_opportunity.png       — cheapest NO ask per bin (boundary vs
                                   impossible-far vs winner)
+* no_side_cross_market.png      — same probe replicated across all 156
+                                  resolved markets, 50 cities
 """
 from __future__ import annotations
 
@@ -338,6 +340,159 @@ def chart_no_side_opportunity() -> None:
           f"with_NO_book={real_n}  boundary={boundary_n}")
 
 
+# ── Chart 6: cross-market NO-side probe ───────────────────────────────
+def chart_no_side_cross_market() -> None:
+    """Replicate the London boundary-bin finding across every resolved
+    market in every city. Distance-from-winner classification (hindsight,
+    so this is a *post-resolution* diagnostic — not a tradable signal).
+    """
+    from matplotlib.patches import Patch
+
+    role_color = {
+        "boundary": "#2E7D32",
+        "impossible_mild": "#FB8C00",
+        "impossible_far": "#9E9E9E",
+        "winner": "#1565C0",
+    }
+    role_label = {
+        "boundary": "boundary  (|dist|=1)",
+        "impossible_mild": "imp. mild  (|dist|=2)",
+        "impossible_far": "imp. far  (|dist|≥3)",
+        "winner": "winner  (dist=0)",
+    }
+
+    by_role: dict[str, list[tuple[float, float]]] = {
+        "boundary": [], "impossible_mild": [],
+        "impossible_far": [], "winner": []}
+    no_book = {"boundary": 0, "impossible_mild": 0,
+               "impossible_far": 0, "winner": 0}
+    total = {"boundary": 0, "impossible_mild": 0,
+             "impossible_far": 0, "winner": 0}
+    n_markets = 0
+
+    for db in sorted(glob.glob(str(RAW / "*.db"))):
+        c = sqlite3.connect(db)
+        try:
+            resols = c.execute(
+                "SELECT market_type, target_date, winning_bin "
+                "FROM resolutions").fetchall()
+        except sqlite3.OperationalError:
+            c.close(); continue
+        for mtype, tdate, win in resols:
+            if win is None:
+                continue
+            mi = c.execute(
+                "SELECT condition_id FROM market_info "
+                "WHERE target_date=? AND LOWER(market_type)=LOWER(?)",
+                (tdate, mtype)).fetchone()
+            if not mi:
+                continue
+            toks = c.execute(
+                "SELECT bin, token_id_no FROM bin_tokens "
+                "WHERE condition_id=? ORDER BY bin", (mi[0],)).fetchall()
+            if not toks:
+                continue
+            n_markets += 1
+            for bn, tn in toks:
+                d = abs(bn - win)
+                role = ("winner" if d == 0 else
+                        "boundary" if d == 1 else
+                        "impossible_mild" if d == 2 else
+                        "impossible_far")
+                total[role] += 1
+                mn = c.execute(
+                    "SELECT MIN(best_ask) FROM ticks WHERE token_id=? "
+                    "AND best_ask>0.02 AND best_ask<0.98",
+                    (str(tn),)).fetchone()[0]
+                if mn is None:
+                    no_book[role] += 1
+                    continue
+                dep = c.execute(
+                    "SELECT ask_depth FROM ticks WHERE token_id=? "
+                    "AND best_ask=? ORDER BY timestamp LIMIT 1",
+                    (str(tn), mn)).fetchone()
+                by_role[role].append((mn, dep[0] if dep and dep[0] else 0.0))
+        c.close()
+
+    fig, (axA, axB) = plt.subplots(1, 2, figsize=(13, 5.2),
+                                   gridspec_kw={"width_ratios": [1, 1.5]})
+
+    # ── Panel A: % with NO book per role ──
+    roles_order = ["boundary", "impossible_mild", "impossible_far", "winner"]
+    y = np.arange(len(roles_order))
+    pct_with = [100 * len(by_role[r]) / max(1, total[r]) for r in roles_order]
+    pct_without = [100 - p for p in pct_with]
+    axA.barh(y, pct_with,
+             color=[role_color[r] for r in roles_order],
+             edgecolor="white", label="ada NO book")
+    axA.barh(y, pct_without, left=pct_with,
+             color="#EEEEEE", edgecolor="#9E9E9E", hatch="///",
+             label="tidak ada book")
+    for i, r in enumerate(roles_order):
+        # n= label: always on the left, white if colored bar covers it
+        n_color = "white" if pct_with[i] >= 15 else "#212121"
+        axA.text(2, i, f"n={total[r]}", va="center",
+                 fontsize=8, color=n_color, fontweight="bold")
+        # % with book label: push right past the n= label when bar is small
+        label_x = max(pct_with[i] + 2, 18)
+        axA.text(label_x, i, f"{pct_with[i]:.0f}% punya book",
+                 va="center", fontsize=8, color="#212121")
+    axA.set_yticks(y)
+    axA.set_yticklabels([role_label[r] for r in roles_order])
+    axA.set_xlim(0, 105)
+    axA.set_xlabel("% bin di kategori ini yang punya NO book")
+    axA.invert_yaxis()
+    axA.set_title("A. Ketersediaan NO book per kategori bin",
+                  loc="left", fontsize=11)
+    axA.grid(False, axis="y")
+
+    # ── Panel B: NO-ask distribution per role (box) ──
+    box_data = [[a for a, _ in by_role[r]] for r in roles_order]
+    bp = axB.boxplot(box_data, vert=False, patch_artist=True, widths=0.6,
+                     showfliers=False,
+                     medianprops=dict(color="#212121", linewidth=2))
+    for patch, r in zip(bp["boxes"], roles_order):
+        patch.set_facecolor(role_color[r])
+        patch.set_alpha(0.7)
+    axB.set_yticks(np.arange(1, len(roles_order) + 1))
+    axB.set_yticklabels([role_label[r] for r in roles_order])
+    axB.set_xlim(0, 1.0)
+    axB.set_xlabel("harga NO ASK termurah selama hidup market")
+    axB.invert_yaxis()
+    # annotate median + n + profit
+    for i, r in enumerate(roles_order):
+        data = box_data[i]
+        if not data:
+            continue
+        med = float(np.median(data))
+        prof = (1 - med) * 100
+        axB.text(0.98, i + 1,
+                 f"med={med:.2f}  ⇒ +{prof:.0f}%   (n={len(data)})",
+                 ha="right", va="center", fontsize=8,
+                 color="#212121",
+                 bbox=dict(facecolor="white", edgecolor="none", alpha=0.85,
+                          boxstyle="round,pad=0.3"))
+    axB.set_title(
+        "B. Distribusi NO ASK termurah (hanya bin yang punya book)",
+        loc="left", fontsize=11)
+
+    boundary_per_mkt = total["boundary"] / max(1, n_markets)
+    fig.suptitle(
+        f"Cross-market NO-side probe — {n_markets} market terselesaikan, "
+        f"50 kota (~3,5 hari kalender)\n"
+        f"Pola boundary terkonfirmasi tapi {boundary_per_mkt:.1f} bin/market "
+        f"(bukan 3 seperti London); median NO @ 0,60 ⇒ +40 % "
+        f"(bukan +138 % London)",
+        fontsize=11.5, x=0.01, ha="left")
+    fig.tight_layout(rect=[0, 0, 1, 0.93])
+    fig.savefig(OUT / "no_side_cross_market.png")
+    plt.close(fig)
+    print(f"  no_side_cross_market.png      n_markets={n_markets}  "
+          f"boundary/market={boundary_per_mkt:.2f}  "
+          f"boundary_n={total['boundary']}  "
+          f"with_book={len(by_role['boundary'])}")
+
+
 def main() -> None:
     print(f"Generating documentation charts -> {OUT.relative_to(REPO)}/")
     chart_forecast_skill()
@@ -345,6 +500,7 @@ def main() -> None:
     chart_price_trajectory()
     chart_one_hot()
     chart_no_side_opportunity()
+    chart_no_side_cross_market()
     print("done.")
 
 

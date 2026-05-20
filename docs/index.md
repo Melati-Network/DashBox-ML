@@ -4,9 +4,10 @@ Ini adalah situs dokumentasi internal **DashBox-ML** (Edge Extraction
 Engine). Berisi *as-built architecture*, *tracked debt*, *strategi*,
 *operations*, dan *edge investigation*.
 
-> **Status proyek (per 2026-05-19):** menunggu **D6** (≥ ~80 hari
+> **Status proyek (per 2026-05-21):** menunggu **D6** (≥ ~80 hari
 > market-coverage; ≈ 2026-08-03). **Nothing here is performance-validated**
-> until D6 — aturan D10 / D20.
+> until D6 — aturan D10 / D20. Protokol day-30 diagnostic
+> ([D20](D20_PROTOCOL.md)) sudah terkunci hari ini; fires ≈ 2026-06-18.
 
 ## Mulai dari mana?
 
@@ -17,6 +18,7 @@ Engine). Berisi *as-built architecture*, *tracked debt*, *strategi*,
 | Mengerti **apa yang model pelajari** & dari mana | [Parameter](parameter.md) |
 | Membaca **strategi/north-star** | [Strategy — EEE v1.3](EEE_v1.3.md) |
 | Melihat **hutang teknis & urutan kerja** | [Tracked debt](DEVELOPER_DEBT.md) · [Execution plan](DEVELOPER_DEBT_PLAN.md) |
+| Membaca **protokol day-30 yang terkunci** | [D20 protocol](D20_PROTOCOL.md) |
 | Menjalankan **GATE / weekly ops** | [Weekly maintenance](WEEKLY_MAINTENANCE.md) |
 | Mengenal **role** auditor vs developer | [Auditor](ROLE_AUDITOR.md) · [Developer](ROLE_DEVELOPER.md) |
 

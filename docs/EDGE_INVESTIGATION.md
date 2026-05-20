@@ -164,6 +164,77 @@ sudah benar.
 > sharpness test = tugas D20** (lihat sub-finding di
 > [`DEVELOPER_DEBT.md`](DEVELOPER_DEBT.md) §D20).
 
+### 3.4 · Validasi cross-market: pola berlaku, tapi London adalah cherry-pick (2026-05-21)
+
+> **Tindak lanjut langsung dari §3.3.** Pertanyaan: apakah "3 boundary
+> bins × +40-138 % per market" di London berlaku universal, atau cuma
+> kebetulan? Probe read-only ke seluruh 50 kota (156 market
+> terselesaikan, ~3,5 hari kalender) — angka median diturunkan, tapi
+> arah temuan tetap sama.
+
+![NO-side cross-market](charts/no_side_cross_market.png)
+
+| Kategori bin (jarak dari pemenang) | Jumlah total | % punya NO book | NO ASK median | Median profit kalau resolve |
+|---|---:|---:|---:|---:|
+| **Boundary** (\|dist\|=1) | 227 | **81 %** | **0,60** | **+40 %** |
+| Impossible ringan (\|dist\|=2) | 267 | 63 % | 0,83 | +17 % |
+| Impossible jauh (\|dist\|≥3) | 1 067 | **11 %** | 0,92 | +8 % |
+| Pemenang (dist=0) — sanity check | 155 | 85 % | 0,03 | +97 % *(JANGAN — winner) * |
+
+#### Apa yang dikonfirmasi vs apa yang dikoreksi
+
+| Klaim §3.3 (London-only) | Verdict cross-market |
+|---|---|
+| Boundary bins murah & dalam | ✅ **Benar** — 81 % punya book, median NO 0,60 |
+| FAR-impossible tidak punya book | ✅ **Benar** — hanya 11 % punya book |
+| Impossible ringan margin tipis | ✅ **Benar** — median +17 %, fee-sensitive |
+| "~3 boundary bins per market" | ❌ **Cherry-pick** — rata-rata **1,46 bin/market** (London punya inner-winner yang langka) |
+| "+138 % bin 14, +52 % bin 16" | ❌ **Cherry-pick** — median **+40 %** (bukan +138 %). London punya forecast error 0 °C, kasus ideal |
+| "Total ~$5,2k depth/market" | ❌ **Cherry-pick** — median depth $841/bin, dengan ~1,2 bin tradable/market ⇒ realistis ~$1k/market |
+
+#### Perilaku pasar tidak ikut forecast quality
+
+Sub-breakdown boundary NO ASK terhadap forecast error magnitude
+(median, n=183 boundary dengan book):
+
+| Forecast error | n | NO ASK median | Profit median |
+|---|---:|---:|---:|
+| ≤ 0,5 °C | 138 | 0,60 | +40 % |
+| 0,5–1,0 °C | 24 | 0,65 | +35 % |
+| 1,0–2,0 °C | 17 | 0,56 | +44 % |
+| > 2,0 °C | 4 | 0,54 | +47 % |
+
+**Pasar pricing-nya FLAT ~0,60 terlepas dari kualitas forecast.** Ini
+menarik. Dua interpretasi mungkin:
+
+1. **Pasar tidak agregat forecast quality** → kalau model kita tahu
+   *kapan* dia confident, edge ada (pasar mispricing).
+2. **Pasar tahu suhu bisa hop bin walau forecast tajam** → sub-bin
+   variability adalah uncertainty asli, market price 0,60 itu sudah
+   benar.
+
+Pre-D6 kita **tidak bisa** memisahkan dua hipotesis ini — itu sebabnya
+sharpness test (model_prob vs market_prob pada bin-winner-vs-boundary)
+masuk ke D20 sub-item (4) pre-registered. *Catatan: n=4 untuk bucket >2 °C
+terlalu kecil untuk kesimpulan; baca tabel ini sebagai sinyal arah,
+bukan bukti.*
+
+#### Ringkasan honest
+
+| Story | Apa yang sebenarnya kita miliki |
+|---|---|
+| **Pola** | ✅ Universal — boundary murah, impossible-far kosong di 156 market |
+| **Magnitudo** | ⚠️ London ~3,5× lebih kaya dari median; expectation realistic = +40 %, depth ~$1k/market, ~1-2 boundary bins/market |
+| **EV positivity** | ❓ Tidak terbukti — median NO 0,60 = market memberi peluang menang 40 % ke bin itu. Model kita harus **lebih tajam dari pasar** untuk EV+. Tes ini tidak ditampilkan di sini (perlu D6 data + sharpness probe pre-registered) |
+| **Operational reality** | Kalau pola ini bertahan di D6, ~150 boundary tradable per ~3,5 hari = ~40/hari di seluruh portfolio kota. Bukan goldmine, bukan nol |
+
+**Yang berubah dari §3.3:** ekspektasi diturunkan. London bukan
+representative sample — itu inner-winner + forecast error 0 °C, dua
+faktor yang bersamaan. Strategi yang konsisten dengan bukti cross-market:
+**boundary-NO masih satu-satunya kategori bin yang punya kombinasi book
+liquid + margin > fee, tapi sharpness model vs market belum terbukti**,
+dan **harus terbukti** sebelum strategi ini dibangun di kode produksi.
+
 ---
 
 ## Apa artinya untuk m1–m8
@@ -220,5 +291,6 @@ Semua merujuk ke section di [`DEVELOPER_DEBT.md`](DEVELOPER_DEBT.md)
 - **D4** — firewall harga (m1 outcome vs m3/4/5/8 return).
 - **D10** — aturan tidak-quote-performa (`<D6`/synthetic = plumbing only).
 - **D18** — sinyal turunan (L2 / NO / midday / obs-provenance).
-- **D20** — day-30 pre-registered diagnostic + regime half-life probe.
+- **D20** — day-30 pre-registered diagnostic + regime half-life probe;
+  protokol terkunci di [`D20_PROTOCOL.md`](D20_PROTOCOL.md).
 - Strategi/thesis: [EEE v1.3](EEE_v1.3.md).

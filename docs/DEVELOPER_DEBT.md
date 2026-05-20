@@ -1058,6 +1058,12 @@ market-present-fault cases, both D17 rules — **met** (9 tests, suite
 
 ## D20 — Day-30 pre-registered diagnostic checkpoint + regime half-life probe 🔴 (surfaced 2026-05-19)
 
+> **🔒 Pre-registration locked 2026-05-21 → [`D20_PROTOCOL.md`](D20_PROTOCOL.md).**
+> Day-30 fires ≈ 2026-06-18. Metrics, thresholds, decision rules, and
+> reporting format are frozen there to prevent garden-of-forking-paths.
+> This section is the *why*; the *what & how* lives in the protocol doc.
+
+
 **Surfaced by user consultation (auditor), 2026-05-19; markets resume
 ~2026-05-21.** The concern raised is methodologically sharp and is
 recorded here so it is neither lost nor allowed to erode D6: **the

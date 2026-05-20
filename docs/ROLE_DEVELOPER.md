@@ -70,9 +70,9 @@ Tidak ada `CHANGELOG.md` terpisah — entri WORKLOG = changelog.
 | Parameter ML, KKM, sumber data | [`docs/parameter.md`](parameter.md) |
 | Sync, GATE, ingest, backup, prune | [`docs/WEEKLY_MAINTENANCE.md`](WEEKLY_MAINTENANCE.md) |
 | Investigasi edge / chart dari data | [`docs/EDGE_INVESTIGATION.md`](EDGE_INVESTIGATION.md) + `docs/charts/` (via `scripts/generate_doc_charts.py`) |
-| Quick start, modul, operasi | [`README.md`](README.md) |
+| Quick start, modul, operasi | [`README.md`](https://github.com/Melati-Network/DashBox-ML/blob/main/README.md) (di root repo) |
 | Navigasi docs site | [`docs/index.md`](index.md) |
-| Konfigurasi default | [`config/config.yaml`](config/config.yaml) + komentar di file terkait |
+| Konfigurasi default | [`config/config.yaml`](https://github.com/Melati-Network/DashBox-ML/blob/main/config/config.yaml) + komentar di file terkait |
 
 **Aturan:** satu topik = satu rumah otoritatif (lihat README § Project Docs).
 Jangan duplikasi status di banyak file — **cross-link**, jangan salin paragraf.
