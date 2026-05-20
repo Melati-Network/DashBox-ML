@@ -1,5 +1,20 @@
 # DashBox-ML Worklog
 
+## 2026-05-20: Developer role — mandatory WORKLOG & doc updates
+
+**By:** AI Dev (Cursor).
+
+### Change
+- `docs/ROLE_DEVELOPER.md` — new § **Dokumentasi — wajib setiap pekerjaan**:
+  WORKLOG/changelog checklist, mapping pekerjaan → dokumen otoritatif,
+  workflow step before report-to-user.
+- `AGENTS.md` — one-line pointer to developer documentation duty.
+
+### Verification
+- N/A (process/docs only).
+
+---
+
 ## Phase 1.5 — Multi-Task + Fusion Engine (v1.1.0)
 
 **Date**: 2026-05-15  
