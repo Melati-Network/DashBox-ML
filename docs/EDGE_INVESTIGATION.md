@@ -99,6 +99,71 @@ meleset hanya 0 °C):
 > price-exogenous (m1) **nyaris tidak ada dalam bentuk tradable** di
 > sampel ini.
 
+### 3.3 · NO-side: peluang sebenarnya di boundary bins (refinement 2026-05-20)
+
+> **Refinement penting yang muncul dari pertanyaan auditor 2026-05-20.**
+> Diskusi §3.1–3.2 fokus pada YES-side bin pemenang — di sana edge
+> tipis. Probe NO-side pada market yang sama menunjukkan **gambar yang
+> berbeda**: NO pada *boundary bins* (dekat-tapi-bukan-pemenang)
+> **murah, dalam, dan menguntungkan kalau resolusi memang ke pemenang
+> lain**.
+
+![NO-side per bin](charts/no_side_opportunity.png)
+
+Konteks: market 11 bin → 1 pemenang → **10 bin kalah** → setiap NO bin
+kalah menuju 1,00 saat resolve. Tapi tidak semua 10 bin bisa
+ditradingkan:
+
+| Kategori bin | Contoh (winner=15) | NO ASK termurah | Verdikt |
+|---|---|---|---|
+| **Boundary** (dekat pemenang) | bin 13, 14, 16 | **0,42–0,71** · depth $1,4k–$2,3k | ✅ **edge nyata** (+40 % s/d +138 %) |
+| **Impossible ringan** | bin 12, 17 | 0,96–0,98 | ⚠️ margin tipis (2–4 %), mungkin tertelan fee |
+| **Impossible jauh** | bin 10, 11, 18, 19, 20 | ❌ tidak ada NO book | tidak tradable |
+| **Pemenang** | bin 15 | NO menuju 0 — **JANGAN beli NO** | trap |
+
+**Highlight bin 14:** NO @ 0,42, depth $1.480 → resolve 1,00 = **+138 %**
+untuk 1 trade <24 jam. Bin 16 (+52 %, depth $2.292) dan bin 13 (+40 %,
+depth $1.435) berikutnya. Total ~$5.200 depth lintas 3 bin di 1 market
+ini.
+
+#### Caveat (jangan ditarik jadi "pasti profit")
+
+Kenapa NO bin 14 dihargai 0,42? Karena pasar **sendiri** tidak yakin
+bin 14 atau 15 yang menang — suhu aktual 14,0 °C **persis di batas**
+bin 14 / 15. Pasar memberi peluang 58 % bin 14 menang, dan itu **bukan
+harga goblok** — itu **estimasi yang masuk akal** atas ketidakpastian
+riil. ML hanya untung kalau **lebih tajam dari pasar** membedakan
+bin 14 vs 15 (selisih 0,4 °C). Sumber ketajaman yang mungkin:
+
+| Sumber edge | Realistik di DashBox? |
+|---|---|
+| Aggregasi forecast multi-model lebih halus | ❓ pasar mungkin juga aggregat ECMWF+GFS+ICON |
+| Latency observasi suhu real-time | ⚠️ speed game, bukan ML game murni |
+| Microstructure (kenali bot mispricing) | ⚠️ m3/m4/m5/m8 + L2 D18 — belum tervalidasi |
+| Data lokal yang pasar tidak punya | ❓ kalau ada, ini moat asli |
+
+Kalau model **tidak** lebih tajam, NO 0,42 berarti EV ≈ 0 — pasar
+sudah benar.
+
+#### Apa yang berubah dari kesimpulan §3.1–3.2
+
+- ❌ **"10× lebih banyak peluang dari 10 bin kalah"** — kelebihan;
+  hanya ~3 boundary bins yang punya NO book tradable. Bin impossible
+  jauh **tidak punya book** (tidak ada yang quote kedua sisi kepastian).
+- ✅ **"NO-side punya peluang lebih banyak daripada YES-side winner"**
+  — **benar**, ~3× bukan 10×. Margin & depth jauh lebih sehat.
+- 🎯 **Strategi yang konsisten dengan bukti**: fokus **NO-side boundary
+  bins**; ML harus punya **resolusi forecast lebih halus dari pasar**
+  atau sinyal yang pasar tidak punya. **FAR-impossible bins
+  diabaikan** (no book = no edge).
+
+> **Bukti 1 market — perlu validasi.** Pola boundary-bin opportunity
+> ini terlihat jelas di London HIGH 2026-05-16, **tapi**: forecast di
+> sini error 0 °C (kasus ideal). Di market dengan forecast error besar,
+> boundary bisa salah-tebak. **Validasi lintas market + post-D6
+> sharpness test = tugas D20** (lihat sub-finding di
+> [`DEVELOPER_DEBT.md`](DEVELOPER_DEBT.md) §D20).
+
 ---
 
 ## Apa artinya untuk m1–m8

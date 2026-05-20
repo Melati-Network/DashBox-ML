@@ -15,6 +15,8 @@ Charts produced
 * deadquote_share.png           — % dead vs % tradable quotes per city
 * price_trajectory_london_2026-05-16.png — the "90-minute discovery" story
 * one_hot_resolution.png        — final mid per bin (1 winner, rest ≈0)
+* no_side_opportunity.png       — cheapest NO ask per bin (boundary vs
+                                  impossible-far vs winner)
 """
 from __future__ import annotations
 
@@ -240,12 +242,109 @@ def chart_one_hot() -> None:
     print(f"  one_hot_resolution.png        winner bin {win} ({mids[bins.index(win)]:.3f})")
 
 
+# ── Chart 5: NO-side opportunity — cheapest NO ask per bin ────────────
+def chart_no_side_opportunity() -> None:
+    from matplotlib.patches import Patch
+
+    db = RAW / "london.db"
+    c = sqlite3.connect(db)
+    cid = "0x1598fa257e8492a107fb120925ced53c093753c2dfb114e671e2fad9e3bc9d00"
+    win = 15
+    toks = c.execute(
+        "SELECT bin, token_id_yes, token_id_no FROM bin_tokens "
+        "WHERE condition_id=? ORDER BY bin", (cid,)
+    ).fetchall()
+    bins, asks, depths, roles = [], [], [], []
+    for bn, _, tn in toks:
+        r = c.execute(
+            "SELECT MIN(best_ask) FROM ticks WHERE token_id=? "
+            "AND best_ask>0.02 AND best_ask<0.98",
+            (str(tn),)).fetchone()
+        mn = r[0] if r else None
+        dep = None
+        if mn is not None:
+            d = c.execute(
+                "SELECT ask_depth FROM ticks WHERE token_id=? AND best_ask=? "
+                "ORDER BY timestamp LIMIT 1", (str(tn), mn)).fetchone()
+            dep = d[0] if d else None
+        bins.append(bn)
+        asks.append(mn)
+        depths.append(dep)
+        if bn == win:
+            roles.append("winner")
+        elif bn in (10, 11, 18, 19, 20):
+            roles.append("impossible_far")
+        elif bn in (12, 17):
+            roles.append("impossible_mild")
+        else:
+            roles.append("boundary")
+    c.close()
+
+    color_map = {
+        "winner": "#1565C0",
+        "impossible_far": "#BDBDBD",
+        "impossible_mild": "#FB8C00",
+        "boundary": "#2E7D32",
+    }
+
+    fig, ax = plt.subplots(figsize=(10, 5.2))
+    for i, (bn, ask, dep, role) in enumerate(zip(bins, asks, depths, roles)):
+        if ask is None:
+            ax.barh(i, 1.0, color="#EEEEEE", edgecolor="#9E9E9E", hatch="///")
+            ax.text(0.5, i, "tidak ada NO book — papan kosong",
+                    va="center", ha="center", fontsize=9, color="#616161")
+        else:
+            profit = 1.0 - ask
+            ax.barh(i, ask, color=color_map[role], edgecolor="white")
+            ax.barh(i, profit, left=ask, color=color_map[role],
+                    alpha=0.25, edgecolor="white")
+            if role == "winner":
+                label = f"NO @ {ask:.2f}  ← winner, NO menuju 0, JANGAN beli"
+                color = "#212121"
+            else:
+                label = f"NO @ {ask:.2f}  →  +{profit*100:.0f}%"
+                if dep:
+                    label += f"   (depth ${dep:,.0f})"
+                color = "white" if ask > 0.45 else "#212121"
+            ax.text(0.02, i, label, va="center", fontsize=9, color=color)
+    ax.set_yticks(np.arange(len(bins)))
+    ax.set_yticklabels(
+        [f"bin {b}" + ("  (WIN)" if b == win else "") for b in bins])
+    ax.set_xlim(0, 1.0)
+    ax.set_xlabel("harga NO ASK termurah selama hidup market")
+    ax.set_title(
+        "NO-side per bin — London HIGH 2026-05-16 (pemenang bin 15, aktual 14,0 °C)\n"
+        "boundary bins (13/14/16) punya NO book murah & dalam; impossible jauh KOSONG",
+        loc="left", fontsize=11)
+    legend_elems = [
+        Patch(color=color_map["boundary"],
+              label="boundary (dekat pemenang) — edge nyata"),
+        Patch(color=color_map["impossible_mild"],
+              label="impossible ringan — margin tipis"),
+        Patch(color=color_map["winner"],
+              label="WINNER — NO ke 0, JANGAN beli NO"),
+        Patch(facecolor="#EEEEEE", edgecolor="#9E9E9E", hatch="///",
+              label="impossible jauh — TIDAK ADA book"),
+    ]
+    ax.legend(handles=legend_elems, loc="lower right",
+              fontsize=8, framealpha=0.95)
+    ax.invert_yaxis()
+    ax.grid(False, axis="y")
+    fig.savefig(OUT / "no_side_opportunity.png")
+    plt.close(fig)
+    real_n = sum(1 for a in asks if a is not None)
+    boundary_n = sum(1 for r in roles if r == "boundary")
+    print(f"  no_side_opportunity.png       n_bins={len(bins)}  "
+          f"with_NO_book={real_n}  boundary={boundary_n}")
+
+
 def main() -> None:
     print(f"Generating documentation charts -> {OUT.relative_to(REPO)}/")
     chart_forecast_skill()
     chart_deadquote_share()
     chart_price_trajectory()
     chart_one_hot()
+    chart_no_side_opportunity()
     print("done.")
 
 

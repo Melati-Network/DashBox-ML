@@ -1101,6 +1101,30 @@ deliverable is explicitly **not** a go/no-go on profitability.
    architecture is a **short rolling-retrain** model and the goal
    becomes "80 days to *measure stability & pick window length*", not
    "80 days then train one static model" — a direct input to **D13**.
+4. **NO-side boundary-bin probe** *(added 2026-05-20, empirical
+   refinement).* Single-market evidence on London HIGH 2026-05-16
+   (winner bin 15, actual 14.0 °C, forecast err 0) shows the real
+   tradable opportunity is **NOT** on the YES-winner side but on the
+   **NO side of *boundary* bins** (dekat-but-not-winner): bin 14
+   NO @ 0.42 (depth $1.48k) → +138 %; bin 16 NO @ 0.66 (depth $2.29k)
+   → +52 %; bin 13 NO @ 0.71 (depth $1.43k) → +40 % — total ~$5.2k
+   depth across **3** bins per market. **FAR-impossible bins (10/11/
+   18/19/20) have NO book at all** (no one quotes both sides of
+   certainty) so the naive "10 losers ⇒ 10× opportunities" is ~3×, not
+   10×. The Day-30 diagnostic must therefore measure across markets:
+   (a) **# of boundary bins per market** (distribution; sanity-check
+   the ~3 figure), (b) **NO-side depth distribution** at the cheapest
+   ask (sanity-check the $1.4k-$2.3k figure & how it scales), (c) the
+   only thing that turns this into a real EV-positive strategy —
+   **model-vs-market sharpness on boundary discrimination** (does our
+   `model_prob` beat market-implied prob on the bin-14-vs-bin-15
+   problem, by enough to clear fees + the lose-tail). Single-market
+   evidence is **directional only**; market-priced uncertainty (NO 0.42
+   means market itself rates bin-14 at 58 % win) means **EV ≈ 0 unless
+   the model is strictly sharper than market consensus**. Pattern
+   generality + sharpness measurement = post-D6 work; the probe
+   *plumbing* is calendar-decoupled and built here. See
+   `docs/EDGE_INVESTIGATION.md` §3.3 for the chart + full table.
 
 **Anti-contamination (garden-of-forking-paths).** The eval protocol
 (metrics, splits, no tuning on the held-out tail) must be
