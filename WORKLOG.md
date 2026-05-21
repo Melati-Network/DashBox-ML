@@ -1,5 +1,96 @@
 # DashBox-ML Worklog
 
+## 2026-05-21: Phase 1.5 minggu-4 — D20.H.3 regime half-life probe landed + wired
+
+**By:** AI Dev (continuation; user approved "lanjut minggu 4").
+
+### Change
+
+- **D20.H.3 🟢** — `dashbox_ml/diagnostics/d20_regime.py`:
+  `compute_regime_halflife(data, windows_days=(5,10,15,20),
+  train_fn=…, …)` → `(RegimeResult, extras)`. Non-overlapping rolling
+  (train, test) pairs of size `w` days; per `w`:
+  - **R1** ECE_drift(w) = mean of `_ece_10bin(predict_fn(X_test), y_test)`
+    across all valid pairs (`min_window_rows` honoured per side).
+  - **R2** feature_corr(w) = mean Spearman rank correlation of top-10
+    feature importances across consecutive training windows
+    (informational, returned in `extras["feature_corr_by_window_days"]`,
+    not surfaced in the §5 renderer).
+  - **R3** t* = smallest `w` where `ECE(w) ≥ 2 × ECE(w_min)` (excluding
+    the baseline window itself; configurable `doubling_factor`). t*
+    is `None` (= STABLE) when no window doubles the baseline, when
+    baseline ECE is 0, or when only one valid window exists.
+  - `default_logreg_train_fn` — sklearn LogReg trainer for ergonomics
+    (returns predict_proba + |coef| importance); handles single-class
+    windows by emitting a constant predictor + uniform importance.
+    Injectable `TrainFn` for the real day-30 path (LightGBM /
+    xgboost / calibrated stacks).
+  - Input validation: missing timestamp/target/features, empty data
+    after coercion, no valid (train, test) pair across all windows
+    → loud `ValueError`. Stable timestamp coercion (UTC, errors=
+    "coerce", drops NaT).
+  - Internal helpers `_spearman` (no scipy dep), `_ece_10bin`,
+    `_iter_non_overlapping_pairs`, `_top_k_aligned` — all
+    individually unit-tested.
+- **Runner wiring** — `dashbox_ml/diagnostics/d20_runner.py`:
+  - New `Day30Output.regime_extras: Optional[Dict]` field (populated
+    only when the real H.3 probe ran).
+  - New `run_day30(...)` parameters: `regime_data`, `regime_train_fn`,
+    `regime_kwargs`. **Priority order:** explicit `regime=` arg
+    (manual / test override) → `regime_data` triggers real probe →
+    `_placeholder_regime()`. Avoids accidental probe-run when the
+    caller has a pre-computed result they want to use verbatim.
+  - `build_synthetic_dry_run_inputs()` now ships an 80-day × 30 rows/
+    day regime fixture (`f1`, `f2` features + binary outcome with a
+    mild logit relationship) so the dry-run path exercises H.3 end-
+    to-end. `regime_kwargs={"min_window_rows": 30}` keeps runtime
+    sensible.
+
+### Files
+
+- `dashbox_ml/diagnostics/d20_regime.py` (new, ~245 LOC).
+- `dashbox_ml/diagnostics/d20_runner.py` (modified — H.3 wiring +
+  `regime_extras` field).
+- `tests/test_d20_h3_regime.py` (new, 20 tests).
+- `tests/test_d20_h5_runner.py` (modified — renamed regime placeholder
+  test to test the no-regime-data path; added
+  `test_runner_runs_real_h3_probe_when_regime_data_supplied`).
+
+### Verification
+
+- `python -m pytest tests/` → **280 passed, 0 failed, 0 skipped**
+  (259 → 280, +21 new this session). No regressions in any prior
+  Phase 1.5 work or D4/D5/D8/D10/D11/D14/D15/D17/D18/D19 suites.
+  20 numpy `RuntimeWarning: invalid value encountered in divide`
+  pre-existing (D5 corr-guard synthetic), unaffected by this work.
+- Targeted: D20.H.3 20/20; D20.H.5 15/15 (was 14, +1 new test for
+  real H.3 probe end-to-end).
+- Synthetic dry-run CLI run produces a §5 report where Sub-item 3
+  carries a real `ECE_drift(5d|10d|15d|20d)` map and an honest t*
+  value (STABLE / MODERATE / RAPID per `RegimeResult` thresholds).
+
+### Debt/status
+
+- **Closed (🟢):** D20.H.3 (cumulative 8/16 Phase 1.5 closed).
+- **Open (🔴):** D20.H.4 (NO-side boundary), D20.G.3 (pre-registration
+  drift detector), D20.G.4 (D18 flag-flip gate), D12.X.1/.2/.3/.5
+  (interface skeletons), D13.X.5.1 (forecast-window knob plumbing)
+  — 8 sub-items remaining, all "quality" not blockers.
+- **Critical-path Phase 1.5:** stays COMPLETE (D20.G.1 + D20.H.1 +
+  D20.H.5). H.3 promotes the runner's Sub-item 3 from placeholder
+  to a real probe.
+
+### Hard rule re-asserted
+
+- H.3 is pure compute (no I/O); default trainer needs sklearn but
+  injectable for any real model. Tests use a deterministic seeded
+  fixture so the regime probe is reproducible.
+- Forbidden-phrases filter remains active via H.6.
+- `D20_PROTOCOL.md` §7 Amendments still empty (protocol clean,
+  locked 2026-05-21).
+
+---
+
 ## 2026-05-21: Phase 1.5 minggu-3 — D20.H.2 + D20.H.5 (critical path COMPLETE)
 
 **By:** AI Dev (continuation; user approved "lanjut minggu 3").

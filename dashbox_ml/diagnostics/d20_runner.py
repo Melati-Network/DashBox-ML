@@ -33,6 +33,10 @@ import pandas as pd
 
 from dashbox_ml.diagnostics.d20_edge_ci import compute_edge_ci
 from dashbox_ml.diagnostics.d20_integrity import run_integrity_checks
+from dashbox_ml.diagnostics.d20_regime import (
+    TrainFn,
+    compute_regime_halflife,
+)
 from dashbox_ml.diagnostics.d20_report import (
     EdgeCIResult,
     IntegrityResult,
@@ -82,6 +86,7 @@ class Day30Output:
     regime: RegimeResult
     no_side: NoSideResult
     written_to: Optional[Path] = None      # set when run_day30(...) writes
+    regime_extras: Optional[Dict] = None   # populated only when H.3 ran
 
 
 # --- main orchestration ----------------------------------------------
@@ -107,7 +112,13 @@ def run_day30(
     # H.2 edge-CI inputs
     predictions: Optional[pd.DataFrame] = None,
     edge_ci_kwargs: Optional[Dict] = None,
-    # H.3 / H.4 (manual until harnesses land)
+    # H.3 inputs (when `regime_data` is provided, the runner computes
+    # the real regime probe; else `regime` is used directly; else a
+    # STABLE placeholder fires)
+    regime_data: Optional[pd.DataFrame] = None,
+    regime_train_fn: Optional[TrainFn] = None,
+    regime_kwargs: Optional[Dict] = None,
+    # H.3 / H.4 pre-computed result paths (manual / placeholder fallback)
     regime: Optional[RegimeResult] = None,
     no_side: Optional[NoSideResult] = None,
     # output
@@ -183,8 +194,20 @@ def run_day30(
         edge_ci, edge_extras = compute_edge_ci(
             predictions, **(edge_ci_kwargs or {}))
 
-    # --- H.3 / H.4: real or placeholder --------------------------------
-    regime_result = regime if regime is not None else _placeholder_regime()
+    # --- H.3 regime: pre-computed > real probe > placeholder ----------
+    # `regime` explicitly supplied wins (manual override / test path);
+    # else `regime_data` triggers the real probe; else placeholder.
+    regime_extras_out: Optional[Dict] = None
+    if regime is not None:
+        regime_result = regime
+    elif regime_data is not None and len(regime_data) > 0:
+        regime_result, regime_extras_out = compute_regime_halflife(
+            regime_data, train_fn=regime_train_fn,
+            **(regime_kwargs or {}))
+    else:
+        regime_result = _placeholder_regime()
+
+    # --- H.4 no-side: pre-computed > placeholder (H.4 harness pending) -
     no_side_result = no_side if no_side is not None else _placeholder_no_side()
 
     # --- H.6 render ----------------------------------------------------
@@ -210,6 +233,7 @@ def run_day30(
         body=body, integrity=integrity, edge_ci=edge_ci,
         edge_ci_extras=edge_extras, regime=regime_result,
         no_side=no_side_result, written_to=written_to,
+        regime_extras=regime_extras_out,
     )
 
 
@@ -297,6 +321,25 @@ def build_synthetic_dry_run_inputs(*, seed: int = 7) -> Dict:
             })
     predictions = pd.DataFrame(rows)
 
+    # H.3 regime probe data — stable 80-day series with 2 features.
+    # Built to be processable by every (5/10/15/20)d window with the
+    # default min_window_rows=30. PLUMBING ONLY (D10).
+    rng2 = np.random.default_rng(seed + 1)
+    n_days, rpd = 80, 30
+    regime_rows = []
+    start = pd.Timestamp("2026-04-01", tz="UTC")
+    for d in range(n_days):
+        ts = start + pd.Timedelta(days=d, hours=12)
+        for _ in range(rpd):
+            f1 = float(rng2.normal(0, 1))
+            f2 = float(rng2.normal(0, 1))
+            logit = 0.4 * f1 - 0.2 * f2
+            p = 1.0 / (1.0 + np.exp(-logit))
+            y = int(rng2.random() < p)
+            regime_rows.append({"timestamp": ts, "f1": f1, "f2": f2,
+                                "outcome": y})
+    regime_data = pd.DataFrame(regime_rows)
+
     return dict(
         feature_lists=feature_lists,
         split_df=split_df,
@@ -306,4 +349,6 @@ def build_synthetic_dry_run_inputs(*, seed: int = 7) -> Dict:
         dead_quote_df=dead_df,
         predictions=predictions,
         edge_ci_kwargs={"n_bootstrap": 100, "rng_seed": 42},
+        regime_data=regime_data,
+        regime_kwargs={"min_window_rows": 30},
     )

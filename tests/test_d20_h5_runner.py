@@ -72,12 +72,29 @@ def test_runner_no_output_dir_means_no_write():
 
 # --- H.3 / H.4 placeholders ----------------------------------------
 
-def test_runner_uses_placeholder_when_regime_not_supplied():
+def test_runner_uses_placeholder_when_neither_regime_input_supplied():
+    """No `regime` and no `regime_data` → STABLE placeholder fires."""
     inp = build_synthetic_dry_run_inputs(seed=7)
+    inp.pop("regime_data", None)
+    inp.pop("regime_kwargs", None)
     out = run_day30(date="2026-06-18", **inp)
-    # default placeholder = t* None → STABLE
     assert out.regime.verdict == "STABLE"
     assert out.regime.t_star_days is None
+    assert out.regime_extras is None      # placeholder path → no extras
+
+
+def test_runner_runs_real_h3_probe_when_regime_data_supplied():
+    """`regime_data` in fixture → runner computes via H.3."""
+    inp = build_synthetic_dry_run_inputs(seed=7)
+    out = run_day30(date="2026-06-18", **inp)
+    # H.3 ran → regime_extras populated
+    assert out.regime_extras is not None
+    assert "feature_corr_by_window_days" in out.regime_extras
+    assert "baseline_window" in out.regime_extras
+    # Verdict still surfaces correctly through the dataclass
+    assert out.regime.verdict in ("STABLE", "MODERATE", "RAPID")
+    # ECE map has every requested window
+    assert set(out.regime.ece_drift_by_window_days) == {5, 10, 15, 20}
 
 
 def test_runner_uses_placeholder_when_no_side_not_supplied():
