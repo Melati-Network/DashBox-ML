@@ -131,3 +131,40 @@ def test_backtest_gate_is_return_space():
     eng_lo = BacktestEngine(fee_rate=0.0, gas_cost_pct=0.0,
                             min_net_return=0.10)   # 0.1625 ≥ 0.10 → keep
     assert not eng_lo.run(forced).empty
+
+
+def test_fusion_net_edge_subtracts_absolute_spread_not_percentage():
+    # mid = 0.19, bid = 0.18, ask = 0.20
+    # absolute spread = ask - bid = 0.02
+    # spread_pct = (ask - bid) / mid = 0.02 / 0.19 = 0.105263
+    df = pd.DataFrame({
+        "timestamp": pd.date_range("2025-01-01", periods=1, tz="UTC"),
+        "city": ["x"], "bin": [20],
+        "pred_m1_temp_regression": [30.0], "fc_disagreement": [0.5],
+        "mid_price": [0.19], "best_bid": [0.18], "best_ask": [0.20],
+        "bid_depth": [300.0], "ask_depth": [300.0],
+    })
+    out = FusionEngine(_fusion_cfg()).fuse(df.copy())
+
+    expected_absolute_spread = 0.20 - 0.18
+    expected_net_edge = (
+        out["gross_edge"].iloc[0]
+        - expected_absolute_spread
+        - 0.0  # gas
+        - out["slippage_estimate"].iloc[0]
+        - out["fee_entry"].iloc[0]
+        - out["fee_exit"].iloc[0]
+    )
+    assert out["net_edge"].iloc[0] == pytest.approx(expected_net_edge)
+
+    # Compare with the legacy incorrect way which subtracted spread_pct
+    legacy_net_edge = (
+        out["gross_edge"].iloc[0]
+        - out["spread_pct"].iloc[0]
+        - 0.0
+        - out["slippage_estimate"].iloc[0]
+        - out["fee_entry"].iloc[0]
+        - out["fee_exit"].iloc[0]
+    )
+    assert out["net_edge"].iloc[0] != pytest.approx(legacy_net_edge)
+

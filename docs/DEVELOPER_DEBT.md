@@ -1241,8 +1241,37 @@ docs/README di luar label `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)`.
 
 ---
 
+## D21 — Registry empty-path / directory bypass in `model_guard.py` 🟢 (resolved 2026-05-21)
+
+> **Context:** Surfaced during the 2026-05-21 line-by-line code audit.
+>
+> **Evidence:** In `check_registry_health()`, when resolving relative model file paths, if a model's `file_path` is empty `""`, it initializes `Path("")`. Since this is relative, it executes `pkl = models_dir / pkl.name` which resolves to `models_dir` directory itself. Because the `models_dir` directory exists, `pkl.exists()` returns `True`, completely bypassing the missing model file warning or exception!
+>
+> **Impact:** Silent bypass of the critical D8 model presence/staleness safety guards for any registry entry with an empty or missing `file_path`.
+>
+> **Acceptance D21:**
+> - In `model_guard.py`, empty or missing `file_path` entries in the active model registry must be rejected as hard errors.
+> - Use `pkl.is_file()` instead of `pkl.exists()` to prevent directories from satisfying the model existence check.
+> - Add a unit test verifying that empty or missing file paths are caught and raise `StaleModelError`.
+
+## D22 — Unit mix in EEE `net_edge` calculation in `fusion.py` 🟢 (resolved 2026-05-21)
+
+> **Context:** Surfaced during the 2026-05-21 line-by-line code audit (previously noted as debt in D14, but remains an active bug).
+>
+> **Evidence:** In `fusion.py` line 232-234, the net edge `net_edge` is calculated by subtracting `spread_pct` (a percentage ratio, e.g., `0.105` for `10.5%`) from price-point variables like `gross_edge` (valued between `0.0` and `1.0`). This subtracts a percentage instead of the absolute price-point spread `ba - bb`, overstating transaction costs of wide spreads by over 5x (e.g. subtracting `0.105` instead of `0.02`).
+>
+> **Impact:** Overly conservative net edge calculations suppress profitable, valid YES trades and significantly distort Kelly position sizing.
+>
+> **Acceptance D22:**
+> - In `fusion.py`, change the subtraction in `net_edge` from `spread_pct` to the actual price-point spread `(ba - bb)`.
+> - Verify that all related tests pass and the engine no longer overpenalizes wide spreads.
+
+---
+
 ## Done / implemented (kept for traceability)
 
+- ✅ **D21** Registry empty-path / directory bypass in `model_guard.py` fixed by using `is_file()` and explicit empty guards, with unit tests.
+- ✅ **D22** Unit mix in EEE `net_edge` calculation corrected by subtracting absolute spread `(ba - bb)` rather than `spread_pct`, with unit tests.
 - ✅ Training crash fixes (`itertools.chain`, multiclass `log_loss`).
 - ✅ Column label-leak guard (`LEAK_COLS` exact-name + tripwire) — audit §1–§6.
 - ✅ Group-disjoint purged split (`training.group_split`) — audit §8.

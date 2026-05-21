@@ -18,6 +18,7 @@
 3. **Memberikan rekomendasi** — saran perbaikan beserta contoh kode (tetapi tidak mengubah file)
 4. **Menjalankan test** — `pytest`, `unittest` untuk verifikasi (read-only terhadap codebase)
 5. **Shell command read-only** — `ls`, `cat`, `grep`, `git log`, `git diff` (tidak boleh `git commit`)
+6. **Menulis & memperbarui dokumentasi hutang teknis** — langsung menulis/memperbarui file `DEVELOPER_DEBT.md` dan `DEVELOPER_DEBT_PLAN.md` setelah selesai melakukan audit (tanpa menunggu izin eksplisit, karena bersifat dokumentasi dan panduan).
 
 ## 📋 WORKFLOW AUDIT YANG WAJIB DIKUTI
 
@@ -27,6 +28,8 @@ User kirim deliverable/code
 Anda BACA dan ANALISIS file-file terkait
     ↓
 Anda TULIS laporan audit (tanpa ubah kode)
+    ↓
+Anda langsung PERBARUI `docs/DEVELOPER_DEBT.md` & `docs/DEVELOPER_DEBT_PLAN.md`
     ↓
 Anda PRESENTASIKAN temuan ke user di chat
     ↓

@@ -225,11 +225,8 @@ class FusionEngine:
             maker_rebate=self.maker_rebate,
             count_maker_rebate=self.count_maker_rebate)
         df["fee_entry"], df["fee_exit"] = fee_e, fee_x
-        # NOTE (D14 follow-up): spread_pct here is (ask-bid)/mid (a ratio),
-        # while gross_edge/fee are price-point — a pre-existing unit mix
-        # left intentionally untouched (out of D13.5/D14-fee scope; tracked
-        # in D14). Only the fee term is corrected here.
-        df["net_edge"] = (df["gross_edge"] - df["spread_pct"]
+        # D22 unit fix: Subtract actual price-point spread (ba - bb) instead of spread_pct.
+        df["net_edge"] = (df["gross_edge"] - (ba - bb)
                           - self.gas_cost - df["slippage_estimate"]
                           - df["fee_entry"] - df["fee_exit"])
         # D13.5: the DECISION GATE is evaluated in RETURN space.

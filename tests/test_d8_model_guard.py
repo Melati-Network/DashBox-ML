@@ -123,3 +123,20 @@ def test_health_artifact_newer_than_registry_is_flagged(tmp_path: Path):
     _touch(tmp_path / "m1.pkl", mtime=5000)                  # newer than reg
     problems = check_registry_health(reg, tmp_path, strict=False)
     assert any("inconsistent" in p for p in problems)
+
+
+def test_health_empty_or_directory_path_raises(tmp_path: Path):
+    # D21 empty file_path check
+    reg1 = _registry(tmp_path / "registry1.json",
+                     [{"model_name": "m1", "is_active": 1,
+                       "file_path": ""}])
+    with pytest.raises(StaleModelError):
+        check_registry_health(reg1, tmp_path)
+
+    # D21 directory path check
+    reg2 = _registry(tmp_path / "registry2.json",
+                     [{"model_name": "m2", "is_active": 1,
+                       "file_path": str(tmp_path)}])  # directory exists
+    with pytest.raises(StaleModelError):
+        check_registry_health(reg2, tmp_path)
+

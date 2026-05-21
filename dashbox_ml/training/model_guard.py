@@ -111,10 +111,15 @@ def check_registry_health(
 
     for e in active:
         name = e.get("model_name", "?")
-        pkl = Path(e.get("file_path", ""))
+        file_path_str = e.get("file_path", "")
+        if not file_path_str:
+            problems.append(f"[{name}] active model file path is EMPTY in registry")
+            hard = True
+            continue
+        pkl = Path(file_path_str)
         if not pkl.is_absolute():
             pkl = models_dir / pkl.name
-        if not pkl.exists():
+        if not pkl.is_file():
             problems.append(f"[{name}] active model file MISSING: {pkl}")
             hard = True
             continue

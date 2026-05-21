@@ -105,6 +105,8 @@ Each step lands behind the **D10** test once D10 exists, so do D10 first.
 | 4 | **D14 (code)** ✅ | `utils/cost_model.py` (single source) used identically by fusion + backtest: `feeRate·p·(1−p)`, taker-only, maker 0, gas 0; D13.5 return-space gate wired. **DONE — 7/7 + D10 + backtest regression green.** Threshold NUMBER stays Phase 4. | done |
 | 5 | **D4** ✅ | `feature_policy.py`: declarative `FEATURE_GROUPS` + `allowed_for` roles; `banned_columns`/`assert_no_banned` single enforcement; trainer/multi_trainer consume it (no hardcoded copies). **DONE — 6/6 + regression.** | done |
 | 6 | **D5** ✅ | fusion records `corr(model_prob, market_prob)` on the live decision set (signal_breakdown.json), loud-warns ≥ `market_corr_warn`, opt-in `suppress_on_market_corr`. **DONE — 3/3 + regression.** | done |
+| 7 | **D21** ✅ | `model_guard.py`: empty path registry bypass validation fix (using `is_file()` + empty string checks) and new unit test. **DONE — 10/10 model guard tests green.** | done |
+| 8 | **D22** ✅ | `fusion.py`: EEE `net_edge` unit mix spread correction (subtracting absolute spread `ba - bb` instead of percentage spread ratio). **DONE — 11/11 + D14 cost parity tests green.** | done |
 
 **Phase 1 exit:** `pytest` (D10) green; cost stack identical
 inference≡backtest; registry safe; 51/51 cities ingest; corr recorded
@@ -248,6 +250,8 @@ real slippage; D1–D15 Acceptances closeable.
 | **D12.X.1/.2/.3/.5** (interface skeletons; values stay Phase 4) | **1.5** | no (interface) / yes (values → P4) | 🟢 **4/4 done 2026-05-21** — X.3 calibrator (15/15); X.1 risk_model + Kelly-cap helper (20/20); **X.2 RiskManager** 🟢 `dashbox_ml/inference/risk_manager.py` daily-drawdown breaker + fusion wiring (23/23); **X.5 m3 magnitude sizing** 🟢 `fusion.py` plumbing with NaN fail-safe + clipping (11/11). All four byte-identical with defaults |
 | **D17.V.1** (explicit `MARKET_GAP` verdict) | **1.5** | no | 🟢 DONE 2026-05-21 — `apply_market_gap_detection` in `scripts/analyze_ingestion.py` relabels `OK` cities with fresh weather but no recent market activity as `MARKET_GAP` (cohort-relative; shared `_has_recent_market_activity` predicate with D19); 8/8 tests, existing D17+D19 16/16 still green. Threshold calibration stays post-D6 |
 | **D13.X.5.1** (forecast-window knob plumbing) | **1.5** | no (plumbing) / yes (decision → P4) | 🟢 DONE 2026-05-21 — `config/config.yaml` `inference.forecast_window_k: null` default-disabled; `fusion.py` adds `g_window` guard with NaN-forecast fail-safe + `fail_forecast_window` breakdown record. **D13.1 decision** (whether to use it) **stays post-D6**. 8/8 tests in `tests/test_d13_x_5_1_forecast_window.py` |
+| **D21** (Registry empty-path / directory bypass) | **post-audit** | no | 🟢 DONE 2026-05-21 — `model_guard.py` checks for non-empty string and uses `is_file()` check; added dedicated unit tests; all model_guard tests green. |
+| **D22** (Unit mix in EEE `net_edge` calculation) | **post-audit** | no | 🟢 DONE 2026-05-21 — corrected `fusion.py` `net_edge` calculation to subtract absolute spread `(ba - bb)` instead of percentage spread ratio; added test parity assert; all green. |
 
 > D16/D17 surfaced by the 2026-05-18 doc audit, NOT regressions of it
 > (proven: the 2 red tests fail identically at `87ea1c2`, pre-doc-work;

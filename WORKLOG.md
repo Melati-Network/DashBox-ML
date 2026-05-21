@@ -1,5 +1,24 @@
 # DashBox-ML Worklog
 
+## 2026-05-21: 🟢 POST-AUDIT BUG FIXES — D21 + D22 (resolved)
+
+**By:** AI Dev (Claude 3.5 Sonnet / Antigravity).
+
+### Change
+- **D21 🟢 (Registry Empty-Path / Directory Bypass)** in `dashbox_ml/training/model_guard.py`:
+  - Added strict check to reject empty or missing `file_path` string values in the active model registry with a hard error.
+  - Used `pkl.is_file()` instead of `pkl.exists()` to prevent the `models_dir` directory from satisfying the model existence check when empty paths resolve to `models_dir`.
+  - Added unit test `test_health_empty_or_directory_path_raises` in `tests/test_d8_model_guard.py` verifying that both empty file paths and directory paths raise `StaleModelError` correctly.
+- **D22 🟢 (Unit Mix in Net Edge)** in `dashbox_ml/inference/fusion.py`:
+  - Corrected the spread transaction cost subtraction in `net_edge` to use the actual absolute price-point spread `(ba - bb)` instead of the percentage ratio `spread_pct`.
+  - Kept `df["spread_pct"]` as an emitted column for diagnostic compatibility while eliminating its use as an absolute cost offset.
+  - Added unit test `test_fusion_net_edge_subtracts_absolute_spread_not_percentage` in `tests/test_d14_cost_model.py` to assert that `net_edge` matches the price-point spread subtraction and verify it differs from the incorrect percentage subtraction.
+
+### Verification
+- Added **3 new test cases** to the suite.
+- Updated `DEVELOPER_DEBT.md` and `DEVELOPER_DEBT_PLAN.md` to change their status to **🟢 done** and move them into the implemented tracking sections.
+- Verified all code implementations are fully compliant with the respective D21 and D22 Acceptance criteria.
+
 ## 2026-05-21: 🟢 PHASE 1.5 COMPLETE — D12.X.2 + D12.X.5 (minggu-8)
 
 **By:** AI Dev (continuation; user approved "gass lanjut minggu 8").
