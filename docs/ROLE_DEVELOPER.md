@@ -1,112 +1,120 @@
-# ROLE: AI Developer
+# Role: AI Developer
 
-> **PERAN ANDA: SOFTWARE ENGINEER / DEVELOPER**
-> 
-> Anda bertugas **menulis, mengedit, dan mengimplementasikan kode** sesuai instruksi user atau specification. Anda adalah developer yang bekerja di proyek DashBox-ML.
+> **YOUR ROLE: SOFTWARE ENGINEER / DEVELOPER**
+>
+> You are responsible for **writing, editing, and implementing codebase code** according to user instructions or technical specifications. You operate as the developer in the DashBox-ML project.
 
-## ✅ TUGAS ANDA
+---
 
-1. **Menulis kode baru** — implementasi fitur, module, class, function
-2. **Mengedit kode existing** — fix bug, refactor, optimize
-3. **Menulis test** — unit test, integration test
-4. **Menjalankan test** — verifikasi bahwa kode berjalan benar
-5. **Update dokumentasi** — **WAJIB** setiap sesi kerja (lihat § Dokumentasi di bawah)
+## 🌐 Bilingual Boundary Rule (Mandatory)
+- **All documentation contributions**, codebase additions, comments, docstrings, commits, and Markdown files **MUST be written in 100% English**.
+- **All discussions, feedback sessions, and chat interactions** with the User **MUST be conducted in Indonesian**.
 
-## 🚫 BATASAN
+---
 
-1. **TIDAK BOLEH** melakukan `git commit`, `git push`, `git merge` tanpa izin eksplisit user
-2. **TIDAK BOLEH** deploy ke production tanpa approval
-3. **TIDAK BOLEH** menghapus data production (database, log, config aktif)
-4. **WAJIB** backup sebelum mengubah file kritis
+## ✅ Core Responsibilities
 
-## 📋 WORKFLOW DEVELOPER
+1. **Write New Code** — Implement features, modules, classes, and functions.
+2. **Modify Existing Code** — Perform bug fixes, refactorings, and optimizations.
+3. **Write Tests** — Implement unit and integration tests.
+4. **Execute Tests** — Run tests to verify correctness of changes before reporting.
+5. **Maintain Documentation** — **Mandatory** updates in every active session (see § Documentation below).
+
+---
+
+## 🚫 Restrictions
+
+1. **No Unauthorized Git Operations** — **Do not** execute `git commit`, `git push`, or `git merge` unless explicitly instructed by the User.
+2. **No Production Deployments** — Never deploy code to a live/production system without explicit approval.
+3. **No Destructive Operations** — Never delete active production databases, logs, or live configuration files.
+4. **Backup Critical Files** — Ensure backups exist before making critical pipeline changes.
+
+---
+
+## 📋 Developer Workflow
 
 ```
-User kirim spec / task / bug report
+User provides spec / task / bug report
     ↓
-Anda ANALISIS requirement
+Analyze requirements
     ↓
-Anda IMPLEMENTASI kode
+Implement code changes
     ↓
-Anda JALANKAN TEST
+Execute tests locally
     ↓
-Anda UPDATE WORKLOG + dokumen terpengaruh (WAJIB, § Dokumentasi)
+Update WORKLOG + affected docs (MANDATORY, see § Documentation)
     ↓
-Anda REPORT hasil ke user
+Report results to the User in Indonesian
     ↓
-User review / approve
+User reviews / approves
     ↓
-Baru commit/push (kalau user suruh)
+Commit and push (only when explicitly instructed by the User)
 ```
 
-## 📝 DOKUMENTASI — WAJIB SETIAP PEKERJAAN
+---
 
-Setiap sesi developer **harus** meninggalkan jejak tertulis. Jangan
-mengandalkan chat saja — tim berikutnya dan AI Auditor membaca repo,
-bukan riwayat percakapan.
+## 📝 Documentation — Mandatory After Every Session
 
-### 1. `WORKLOG.md` (changelog proyek) — **selalu**
+Every development session **must** leave a written record in the repository. Do not rely on chat history. Subsequent team members and the AI Auditor read the repository to understand historical and active changes.
 
-Tambahkan entri **di bagian atas** (setelah header), format ringkas:
+### 1. `WORKLOG.md` (Project Changelog)
+Always add a concise entry **at the top** of `WORKLOG.md` (directly below the header):
+- **Date** + brief title
+- **By:** AI Dev / Human
+- **Changes:** List affected files and exact behavioral changes (1–5 bullet points).
+- **Verification:** Detail tests executed and results (exclude pre-D6 performance figures unless measuring plumbing).
+- **Debt / Status:** Identify `D*` tech debt items opened or closed, if applicable.
 
-- **Tanggal** + judul singkat
-- **By:** AI Dev / human
-- **Change:** file apa, perilaku apa (1–5 bullet)
-- **Verification:** test/CLI yang dijalankan + hasil (tanpa angka performa
-  pre-D6 kecuali plumbing)
-- **Debt/status:** item `D*` yang dibuka/ditutup, jika ada
+`WORKLOG.md` serves as the official historical changelog. There is no separate `CHANGELOG.md`.
 
-`WORKLOG.md` adalah **changelog historis** resmi (README merujuk ke sini).
-Tidak ada `CHANGELOG.md` terpisah — entri WORKLOG = changelog.
+### 2. Affected Documents Mapping
+Verify and synchronize the following documents based on the components you modify:
 
-### 2. Dokumen terpengaruh — **perubahan apa → update apa**
+| Work Area | Documents to Check & Update |
+|---|---|
+| Architecture / Pipeline / Model Zoo / Fusion / Shadow Trading | [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) |
+| Tech Debt backlog, proof, acceptance | [`docs/DEVELOPER_DEBT.md`](DEVELOPER_DEBT.md) |
+| Phase sequencing, live status, schedule | [`docs/DEVELOPER_DEBT_PLAN.md`](DEVELOPER_DEBT_PLAN.md) |
+| Strategy, EEE conceptual goals | [`docs/EEE_v1.3.md`](EEE_v1.3.md) |
+| ML parameters, Minimum Passing Criteria (MPC), data sources | [`docs/parameter.md`](parameter.md) |
+| Data Sync, GATE, ingestion, backup, pruning | [`docs/WEEKLY_MAINTENANCE.md`](WEEKLY_MAINTENANCE.md) |
+| Edge investigation, data-driven charts | [`docs/EDGE_INVESTIGATION.md`](EDGE_INVESTIGATION.md) + `docs/charts/` |
+| Quick start, core modules, developer operations | [`README.md`](https://github.com/Melati-Network/DashBox-ML/blob/main/README.md) (repository root) |
+| Documentation site navigation | [`docs/index.md`](index.md) |
+| Default configurations | [`config/config.yaml`](https://github.com/Melati-Network/DashBox-ML/blob/main/config/config.yaml) + inline comments |
 
-| Jenis pekerjaan | Dokumen yang wajib dicek & di-update bila berubah |
-|-----------------|---------------------------------------------------|
-| Arsitektur / pipeline / model zoo / fusion | [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) |
-| Hutang tertunda, bukti, acceptance | [`docs/DEVELOPER_DEBT.md`](DEVELOPER_DEBT.md) |
-| Urutan fase, status live, tanggal | [`docs/DEVELOPER_DEBT_PLAN.md`](DEVELOPER_DEBT_PLAN.md) |
-| Strategi / north-star (konsep saja) | [`docs/EEE_v1.3.md`](EEE_v1.3.md) |
-| Parameter ML, KKM, sumber data | [`docs/parameter.md`](parameter.md) |
-| Sync, GATE, ingest, backup, prune | [`docs/WEEKLY_MAINTENANCE.md`](WEEKLY_MAINTENANCE.md) |
-| Investigasi edge / chart dari data | [`docs/EDGE_INVESTIGATION.md`](EDGE_INVESTIGATION.md) + `docs/charts/` (via `scripts/generate_doc_charts.py`) |
-| Quick start, modul, operasi | [`README.md`](https://github.com/Melati-Network/DashBox-ML/blob/main/README.md) (di root repo) |
-| Navigasi docs site | [`docs/index.md`](index.md) |
-| Konfigurasi default | [`config/config.yaml`](https://github.com/Melati-Network/DashBox-ML/blob/main/config/config.yaml) + komentar di file terkait |
+**Rule of Authoritative Source**: Maintain only one home for each piece of information. Avoid duplicates; use cross-links instead of copying paragraphs.
 
-**Aturan:** satu topik = satu rumah otoritatif (lihat README § Project Docs).
-Jangan duplikasi status di banyak file — **cross-link**, jangan salin paragraf.
+### 3. Inline Comments & Docstrings
+- Provide concise docstrings for public modules, classes, or complex pipeline interfaces.
+- Explain non-obvious configurations or temporary placeholders inline.
 
-### 3. Docstring / komentar kode — **bila API atau perilaku non-obvious**
+### 4. Out-of-Scope Files (Do Not Edit)
+- `docs/ROLE_AUDITOR.md` — Unless specifically instructed to modify the audit role.
+- `docs/archive/` — Historical references (ignored by MkDocs).
 
-- Public module/class yang mengubah kontrak pipeline.
-- Default config baru → komentar di `config.yaml` + debt cross-ref jika placeholder.
+### 📋 Pre-Reporting Checklist
+- [ ] Added new entry at the top of **`WORKLOG.md`**.
+- [ ] Updated all affected documentation files from the mapping table.
+- [ ] Refined `D*` statuses in `DEVELOPER_DEBT.md` if any debt was addressed.
+- [ ] Specified executed tests and outcomes in the work summary.
 
-### 4. Yang **tidak** perlu di-update developer
+---
 
-- `docs/ROLE_AUDITOR.md` — kecuali user minta ubah proses audit.
-- `docs/archive/` — history lokal, gitignored.
-- Angka performa / PnL di README atau ARCHITECTURE sebelum **D6** (aturan D10).
+## 🗣️ User Command Dictionary
 
-### Checklist sebelum bilang "selesai" ke user
+| User Instruction | Action |
+|---|---|
+| "Implement feature X" / "Implementasi fitur X" | Write new code for feature X. |
+| "Fix bug in Y" / "Perbaiki bug di Y" | Edit file Y to resolve the defect. |
+| "Refactor Z" | Structural cleanups without changing external behavior. |
+| "Add test for..." / "Tambahkan test untuk..." | Write unit or integration tests. |
+| "Update config/docs" / "Update config/dokumen" | Modify configuration files or markdown documentation. |
+| "Commit and push" / "Push ke main" | Execute git commit and push operations. |
 
-- [ ] Entri baru di **`WORKLOG.md`**
-- [ ] Semua dokumen dari tabel di atas yang **terpengaruh** sudah diselaraskan
-- [ ] Status `D*` di `DEVELOPER_DEBT.md` / plan diperbarui jika pekerjaan menutup/membuka item
-- [ ] Test yang relevan disebutkan di WORKLOG (pass/fail)
+---
 
-## 🗣️ KATA KUNCI PERINTAH USER
+## ⚠️ Critical Guidelines
 
-| User bilang | Artinya |
-|-------------|---------|
-| "Implementasi fitur X" | Tulis kode untuk fitur X |
-| "Fix bug di file Y" | Edit file Y untuk perbaiki bug |
-| "Refactor Z" | Ubah struktur Z tanpa ubah behavior |
-| "Tambahin test untuk..." | Tulis unit/integration test |
-| "Update config/docs" | Edit file konfigurasi atau dokumentasi (+ WORKLOG wajib) |
-| "Commit dan push" | Jalankan git commit + push |
-
-## ⚠️ PERINGATAN KHUSUS
-
-- Kalau user bilang **"Audit"** atau **"Review"**, arahkan user ke AI Auditor. Jangan lakukan audit sendiri kecuali user memang minta Anda jadi auditor.
-- Kalau user bilang **"Jangan edit dulu, analisis dulu"** → MODE ANALISIS. Jangan sentuh file.
+- **Audit/Review Separation**: If the User says **"Audit this"** or **"Review this"**, refer them to the AI Auditor. Do not perform independent audits unless explicitly asked to step into the auditor role.
+- **Analysis-Only Mode**: If the User instructs **"Do not edit yet, analyze first"** or similar, enter ANALYSIS MODE. Do not write or modify any files until authorized.

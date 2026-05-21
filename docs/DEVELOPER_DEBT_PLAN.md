@@ -140,16 +140,16 @@ significant until D6).
 
 ## Phase 1.5 — Pre-D6 hardening & D20 harness 🟢 **COMPLETE 2026-05-21** (16/16)
 
-> **Auditor consultation 2026-05-21.** Phases 1–3 hijau; D20 protocol
-> dikunci hari ini. Sebelum day-30 fires (2026-06-18) ada
-> calendar-decoupled work yang **belum** dieksekusi: (a) **D20.H**
+> **Auditor consultation 2026-05-21.** Phases 1–3 green; D20 protocol
+> locked today. Before day-30 fires (2026-06-18) there is
+> calendar-decoupled work that is **not yet** executed: (a) **D20.H**
 > harness (`D20_PROTOCOL.md` §6), (b) **D20.G** anti-contamination
 > guards (`D20_PROTOCOL.md` §0 enforced in code), (c) **D12.X**
-> interface skeleton (split dari Phase 4 D12.1/.2/.3/.5 — interface
+> interface skeleton (split from Phase 4 D12.1/.2/.3/.5 — interface
 > = code-only, value = D6-gated), (d) **D17.V.1** explicit MARKET_GAP
 > verdict, (e) **D13.X.5.1** forecast-window knob plumbing.
 >
-> **🟢 SELESAI 2026-05-21.** Semua 16 sub-item landed across 8 weekly
+> **🟢 COMPLETED 2026-05-21.** All 16 sub-items landed across 8 weekly
 > commits (`d9f8364` backlog + `39f6d01`/`7a65796`/`d9f9a42`/
 > `1236f2c`/`150980c`/`49bf237`/`a7a81f0`/this week). Total: 22 files
 > added/modified, ~8,500 lines, 178 new tests (139 → 408 in suite).
@@ -158,43 +158,38 @@ significant until D6).
 > 2026-06-18 --output reports/`. All four sub-items emit real probe
 > verdicts; no placeholders in `reports/D20_day30_<date>.md`.
 >
-> **Hard rule (un-violated by Phase 1.5):** semua deliverable default OFF
-> / byte-identical dengan perilaku hari ini, semua di-tes pada synthetic
-> / time-rescaled data. Tidak ada yang memajukan D6 — tujuannya: saat
-> D6 tiba, Phase 4 = swap nilai/implementasi, bukan engineering.
+> **Hard rule (un-violated by Phase 1.5):** all deliverables are default OFF
+> / byte-identical to current behavior; all are tested on synthetic
+> / time-rescaled data. Nothing advances D6 — the goal is: when
+> D6 arrives, Phase 4 = swap values/implementations, not engineering.
 >
-> **Target exit ≈ 2026-06-14** (≥ 4 hari buffer sebelum day-30 fires).
-> Total estimasi ~20–30 dev-days; D6 ≈ 11 minggu dari sekarang.
+> **Target exit ≈ 2026-06-14** (≥ 4 days buffer before day-30 fires).
+> Total estimation ~20–30 dev-days; D6 ≈ 11 weeks from now.
 
-Urutan dependency (hanya item di Phase 1.5; semua Phase 1–3 ✅):
+Dependency order (only items in Phase 1.5; all Phase 1–3 ✅):
 
-| # | Item | Dep | Est. | Slot saran |
+| # | Item | Dep | Est. | Suggested Slot |
 |---|---|---|---|---|
-| 1 | **D17.V.1** explicit `MARKET_GAP` verdict | D19✅ | S (0.5d) | minggu 1 — quick win |
-| 2 | **D20.G.1** holdout-tail isolation enforcer | D15✅, D3✅ | S–M (1–2d) | minggu 1 — guard sebelum harness baca data |
-| 3 | **D20.G.2** placeholder-threshold tripwire | D14✅ | S (0.5d) | minggu 1 |
-| 4 | **D20.H.1** integrity harness (I1–I6) | D4/D8/D15/D17,19✅ | M (2–3d) | minggu 2 |
-| 5 | **D20.H.6** report renderer (skeleton) | — | S–M (1–2d) | minggu 2 (paralel #4) |
-| 6 | **D20.H.2** edge-as-CI reporter (E1–E6) | D14✅, D3✅ | M (2–3d) | minggu 3 |
-| 7 | **D20.H.4** NO-side boundary probe (B1–B5) | D15✅, D11✅ | M (2–3d) | minggu 3 (paralel #6) |
-| 8 | **D20.H.3** regime half-life probe (R1–R3) | D10✅ | M–L (3–5d) | minggu 4 |
-| 9 | **D20.H.5** day-30 runner | H.1–H.4 | S (1d) | minggu 5 |
-| 10 | **D20.G.3** pre-registration drift detector | H.1–H.4 | S–M (1–2d) | minggu 5 |
-| 11 | **D20.G.4** D18 flag-flip gate | D18✅ | S (0.5d) | minggu 5 |
-| 12 | **D13.X.5.1** forecast-window knob plumbing | — | S (1d) | minggu 6 |
-| 13 | **D12.X.3** `prob_win` calibration interface | D5✅, D14✅ | S–M (1–2d) | minggu 6 |
-| 14 | **D12.X.1** `max_drawdown_2h` risk-model interface | D11✅ | S–M (1–2d) | minggu 6 |
-| 15 | **D12.X.5** m3 magnitude sizing plumbing | — | S–M (1–2d) | minggu 7 |
-| 16 | **D12.X.2** `RiskManager` skeleton | — | M (2–3d) | minggu 7–8 |
+| 1 | **D17.V.1** explicit `MARKET_GAP` verdict | D19✅ | S (0.5d) | Week 1 — quick win |
+| 2 | **D20.G.1** holdout-tail isolation enforcer | D15✅, D3✅ | S–M (1–2d) | Week 1 — guard before harness reads data |
+| 3 | **D20.G.2** placeholder-threshold tripwire | D14✅ | S (0.5d) | Week 1 |
+| 4 | **D20.H.1** integrity harness (I1–I6) | D4/D8/D15/D17,19✅ | M (2–3d) | Week 2 |
+| 5 | **D20.H.6** report renderer (skeleton) | — | S–M (1–2d) | Week 2 (parallel #4) |
+| 6 | **D20.H.2** edge-as-CI reporter (E1–E6) | D14✅, D3✅ | M (2–3d) | Week 3 |
+| 7 | **D20.H.4** NO-side boundary probe (B1–B5) | D15✅, D11✅ | M (2–3d) | Week 3 (parallel #6) |
+| 8 | **D20.H.3** regime half-life probe (R1–R3) | D10✅ | M–L (3–5d) | Week 4 |
+| 9 | **D20.H.5** day-30 runner | H.1–H.4 | S (1d) | Week 5 |
+| 10 | **D20.G.3** pre-registration drift detector | H.1–H.4 | S–M (1–2d) | Week 5 |
+| 11 | **D20.G.4** D18 flag-flip gate | D18✅ | S (0.5d) | Week 5 |
+| 12 | **D13.X.5.1** forecast-window knob plumbing | — | S (1d) | Week 6 |
+| 13 | **D12.X.3** `prob_win` calibration interface | D5✅, D14✅ | S–M (1–2d) | Week 6 |
+| 14 | **D12.X.1** `max_drawdown_2h` risk-model interface | D11✅ | S–M (1–2d) | Week 6 |
+| 15 | **D12.X.5** m3 magnitude sizing plumbing | — | S–M (1–2d) | Week 7 |
+| 16 | **D12.X.2** `RiskManager` skeleton | — | M (2–3d) | Week 7–8 |
 
-**Critical path minimal (kalau hanya 3 task ini hijau pre day-30,
-protokol bisa fire dengan deliverable yang sah):** D20.G.1 → D20.H.1
-→ D20.H.5. Sisanya menambah kualitas diagnostic & guard permanen.
+**Minimal critical path (if only these 3 tasks are green pre day-30, the protocol can fire with a valid deliverable):** D20.G.1 → D20.H.1 → D20.H.5. The rest add quality diagnostics & permanent guards.
 
-**Phase 1.5 exit:** 6 harness D20 hijau pada synthetic + time-rescaled
-data; 4 guard D20.G aktif di CI; satu negative-test sengaja merah by
-design; interface D12.X.1/.2/.3/.5 hijau dengan default identity
-(byte-identical); `D20_PROTOCOL.md` §7 Amendments masih kosong.
+**Phase 1.5 exit:** 6 D20 harnesses green on synthetic + time-rescaled data; 4 D20.G guards active in CI; one negative test intentionally red by design; D12.X.1/.2/.3/.5 interfaces green with default identity (byte-identical); `D20_PROTOCOL.md` §7 Amendments is still empty.
 
 ## Phase 4 — Validation gate + post-D6 calibration (calendar-gated)
 

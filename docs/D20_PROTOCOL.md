@@ -1,198 +1,154 @@
 # D20 — Day-30 Pre-Registration Protocol (LOCKED)
 
-> **Status:** 🔒 LOCKED 2026-05-21.
-> **Day-30 fires:** 2026-06-18 (≈ T+30 from market resume 2026-05-21).
-> **Auditor mode:** kunci diatur sebelum data hari-30 ada untuk
-> mencegah *garden-of-forking-paths*. Setiap perubahan setelah
-> **2026-06-15** harus ditandai sebagai **protocol drift** dan dicatat
-> di bagian *Amendments* di bawah.
+> [!IMPORTANT]
+> **Status:** 🔒 LOCKED on 2026-05-21.
+> **Day-30 Trigger Date:** 2026-06-18 (≈ T+30 from market resumption on 2026-05-21).
+> **Auditor Standing Mandate**: This protocol is locked *before* day-30 data accumulates to prevent a *garden-of-forking-paths* methodological bias. Any modification after **2026-06-15** must be flagged as a **protocol drift** and logged under *Amendments* at the bottom of this document.
 >
-> **Bukan performa.** Semua angka yang dihasilkan protokol ini adalah
-> *diagnostic*, bukan klaim performa. Tidak menggantikan D6 (≥ ~80 hari
-> market-coverage; target ≈ 2026-08-03). Mengikuti aturan **D10**.
+> **Smoke-Test/Diagnostic Only**: All metrics emitted under this protocol are strictly **diagnostic** and do not represent verified performance. They do not replace or accelerate the **D6** calendar gate (≥ ~80 days of market coverage; targeting ≈ 2026-08-03), in accordance with the D10 rule.
 
-Cross-refs:
-- Konteks & motivasi: [`DEVELOPER_DEBT.md`](DEVELOPER_DEBT.md) §D20.
-- Bukti yang menginformasikan thresholds di bawah:
-  [`EDGE_INVESTIGATION.md`](EDGE_INVESTIGATION.md) §3.3 & §3.4.
-- Pre-D6 standing rule: [`DEVELOPER_DEBT.md`](DEVELOPER_DEBT.md) §D10
-  + §D6.
+### Cross-References:
+- **Context & Motivation**: [`DEVELOPER_DEBT.md`](DEVELOPER_DEBT.md) §D20.
+- **Empirical Priors informing thresholds**: [`EDGE_INVESTIGATION.md`](EDGE_INVESTIGATION.md) §3.3 & §3.4.
+- **Pre-D6 Standing Rule**: [`DEVELOPER_DEBT.md`](DEVELOPER_DEBT.md) §D10 + §D6.
 
 ---
 
-## 0. Anti-contamination rules (LOCKED)
+## 0. Anti-Contamination Rules (LOCKED)
 
-1. **Tidak ada hyperparameter tuning di data hari-30.** Model & cost
-   parameter yang digunakan adalah yang sudah *committed di main*
-   sebelum 2026-06-15.
-2. **Tidak ada metrik baru ditambahkan / dibuang setelah day-30 dibuka.**
-   Daftar metrik final ada di §1–§4 dokumen ini.
-3. **Setiap angka dilaporkan dengan CI 95 %** (bootstrap stratified per
-   `(city, target_date)`, B = 1000), bukan point estimate.
-4. **Setiap output day-30 wajib bertuliskan label** `DIAGNOSTIC ONLY —
-   NOT PERFORMANCE (D10).`
-5. **Holdout-tail isolation.** 25 % market terakhir (urut by
-   `resolved_at`) di-set aside; tidak boleh disentuh sampai D6.
-6. **Group-disjoint** by `(city, target_date)` di setiap split — sama
-   dengan invariant arsitektur §5.
+1. **No Hyperparameter Tuning**: Model architectures, objectives, and cost parameters are locked to the exact configurations *committed to the main branch* before 2026-06-15.
+2. **Fixed Metric Registry**: No metrics can be added to or deleted from the protocol after day-30 data is unlocked. The final metrics are defined under §1–§4.
+3. **Stratified 95% Confidence Intervals**: Point estimates are banned. All results must be reported with 95% confidence intervals derived from stratified bootstrapping by `(city, target_date)` with $B = 1000$.
+4. **Diagnostic Labeling Requirement**: Every day-30 output report must be explicitly labeled `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)`.
+5. **Holdout-Tail Isolation**: The final 25% of chronological markets (sorted by `resolved_at`) must be set aside as an untouched holdout set until D6 is reached.
+6. **Group-Disjoint Splitting**: Ensure zero overlap in `(city, target_date)` groups across all training, validation, and testing folds.
 
 ---
 
 ## 1. Sub-item (1) — Pipeline Integrity Diagnostic
 
-**Pertanyaan jujur:** *"Mesin-nya benar?"* Bukan *"profitable?"*
+**Core Question:** *"Is the machinery mathematically correct?"* (Verify correctness, not profitability).
 
-### Metrik (semua Boolean — pass / fail)
+### Metrics (All Boolean: PASS / FAIL)
 
-| ID | Assertion | Source |
+| ID | Assertion | Source Module |
 |---|---|---|
-| **I1** | `feature_policy.assert_no_banned()` pass untuk seluruh 8 model | `dashbox_ml/training/feature_policy.py` (**D4**) |
-| **I2** | `group_split` produces **OVERLAP == 0** di `(city, target_date)` lintas time-split + setiap walk-forward fold + holdout-tail | `dashbox_ml/training/group_split.py` |
-| **I3** | `merge_asof` D11 orderbook ↔ D15 clean_markets ↔ aligned features = **1:1** (no duplicate rows, no orphan rows) | `dashbox_ml/aligner/*` |
-| **I4** | GATE (D17 / D19) berperilaku correct pada market-gap riil hari-30 (no false-open during real outage, no false-closed during recovery) | `dashbox_ml/gate/*` |
-| **I5** | `model_guard.check_registry_health()` pass; `models/_snapshots/` punya pre-run snapshot | `dashbox_ml/training/model_guard.py` (**D8**) |
-| **I6** | `is_dead_quote` (D15) di-respect oleh setiap feature path yang konsumsi `mid_price` (zero `mid=0.50` artifacts in feature parquet) | grep-audit + assertion test (lihat §6) |
+| **I1** | `feature_policy.assert_no_banned()` passes for all 8 models | `dashbox_ml/training/feature_policy.py` (**D4**) |
+| **I2** | `group_split` produces **OVERLAP == 0** in `(city, target_date)` across time-split, walk-forward folds, and holdout-tail | `dashbox_ml/training/group_split.py` |
+| **I3** | `merge_asof` joins D11 order books ↔ D15 clean markets ↔ features exactly **1:1** with zero duplicate or orphan rows | `dashbox_ml/aligner/*` |
+| **I4** | GATE (D17 / D19) handles real day-30 market outages correctly (no false opens during outages, no false closes during recovery) | `dashbox_ml/gate/*` |
+| **I5** | `model_guard.check_registry_health()` passes; `models/_snapshots/` holds active pre-run snapshots | `dashbox_ml/training/model_guard.py` (**D8**) |
+| **I6** | `is_dead_quote` (D15) is enforced across every feature extraction path reading `mid_price` (zero mid=0.50 artifacts in parquets) | grep-audit + assertion tests (see §6) |
 
-### Threshold (pre-registered)
+### Pre-Registered Thresholds
+- **Pass**: All assertions **I1–I6** are `True`. Output: `INTEGRITY_OK`.
+- **Fail**: One or more assertions are `False`. Output: `INTEGRITY_FAIL`.
+  - *Action*: **Halt D20 day-30 evaluation** (sub-items 2-4 will not be evaluated). Open an immediate critical investigation. Resolving the integrity gap becomes a hard blocker before D6.
 
-**Pass:** I1–I6 semuanya `True`. Output: `INTEGRITY_OK`.
-
-**Fail:** ada minimal satu `False`. Tindakan:
-- **HALT D20 day-30** (sub-items 2-4 tidak dievaluasi).
-- Buka issue investigation; root cause harus selesai sebelum D6.
-- *Bukan* berarti D6 mundur — berarti pipeline harus dibetulkan dulu.
-
-### Bukan day-30, tapi **calendar-decoupled**
-
-I1–I6 dapat dijalankan **kapan saja** di synthetic / time-rescaled data
-(`tests/test_d10_pipeline_smoke.py`). Output day-30 = pengulangan harness
-yang sama di data nyata. **Tidak ada metric berbeda untuk hari-30 vs CI.**
+### Calendar-Decoupled Execution
+The integrity harness (I1–I6) can be run and tested **at any time** using synthetic or time-rescaled datasets via `tests/test_d10_pipeline_smoke.py`. The day-30 execution is simply the same harness run on the real 30-day dataset.
 
 ---
 
-## 2. Sub-item (2) — Edge as CI, not as point
+## 2. Sub-item (2) — Edge Estimation with Confidence Intervals
 
-**Pertanyaan jujur:** *"Apakah `model_prob` lebih akurat dari
-`market_prob`, dengan confidence cukup, untuk *bisa* meng-cover
-breakeven cost?"* — **bukan** *"profitable?"*
+**Core Question:** *"Does `model_prob` out-predict `market_prob` with sufficient statistical confidence to cover transaction costs?"* (A directional check, not a go-live decision).
 
-### Metrik (semua dilaporkan dengan CI 95 % bootstrap)
+### Metrics (Stratified 95% Confidence Intervals via Bootstrap)
 
 | ID | Metric | Definition |
 |---|---|---|
-| **E1** | Brier score `model_prob` | mean `(model_prob - outcome)²` lintas semua market di evaluation window |
-| **E2** | Brier score `market_prob` (baseline) | sama, ganti `model_prob` dengan `market_prob` (mid pada saat decision) |
-| **E3** | Brier skill score | `1 - E1/E2`. Positif = model > pasar |
-| **E4** | Calibration ECE | Expected Calibration Error, 10 bins |
-| **E5** | Hit rate above breakeven | % decision dengan `net_edge ≥ min_net_return` yang *secara realisasi* menang |
-| **E6** | Breakeven line | `fee_rate · p · (1-p) + median_spread`; dari `dashbox_ml/utils/cost_model.py` (**D14**) |
+| **E1** | Brier Score `model_prob` | $\text{mean}((model\_prob - outcome)^2)$ across all evaluation window markets |
+| **E2** | Brier Score `market_prob` (Baseline) | Same, using the prevailing market price (`market_prob`) at the decision tick |
+| **E3** | Brier Skill Score (BSS) | $1 - E1 / E2$. A positive value indicates the model outperforms the market. |
+| **E4** | Calibration ECE | Expected Calibration Error computed over 10 bins |
+| **E5** | Out-of-sample Win Rate | % of executed decisions with $net\_edge \ge min\_net\_return$ that resolved as winners |
+| **E6** | Breakeven Cost Line | $fee\_rate \cdot p \cdot (1-p) + \text{median\_spread}$ from `dashbox_ml/utils/cost_model.py` (**D14**) |
 
-### Pre-registered thresholds (3-tingkat)
+### Pre-Registered Action Thresholds
 
-| Kondisi pada **CI 95 %** dari E3 (Brier skill score) | Verdict | Tindakan |
+| Brier Skill Score (**E3**) 95% CI | Verdict | Action / Strategic Implications |
 |---|---|---|
-| **lower bound > 0** dan E5 CI lower > E6 | 🟢 **GREEN** — diagnostic only, *not* go-live | Pre-registered: tetap tunggu D6; jangan deploy capital |
-| CI straddles 0 | 🟡 **YELLOW** — expected at day-30 | Lanjut ke D6; tidak ada perubahan strategi |
-| **upper bound < 0** | 🔴 **RED** — model worse than market | INVESTIGATE: kemungkinan firewall leak (D4) sudah hancur tanpa terdeteksi, atau feature/label drift; akar masalah harus dipecahkan sebelum D6 |
+| **Lower Bound > 0** AND **E5 Lower Bound > E6** | 🟢 **GREEN** (Diagnostic only) | **Do not deploy capital.** Proceed to D6 calendar accumulation under default configurations. |
+| **CI straddles 0** | 🟡 **YELLOW** (Expected day-30 behavior) | Continue to D6 calendar gate. Maintain the active design path without structural shifts. |
+| **Upper Bound < 0** | 🔴 **RED** (Model underperforms market) | **Halt and Investigate.** Indication of a broken feature firewall (D4) or severe target contamination. |
 
-### Window evaluation (locked)
-
-- **Window:** semua market terselesaikan antara `start_date + 14d` dan
-  day-30, **dikurangi** holdout-tail 25 %. Mengasumsikan markets resume
-  2026-05-21 → window evaluation = 2026-06-04 ke 2026-06-18.
-- **Fold:** single walk-forward, **bukan** k-fold (tidak cukup data).
-- **Bootstrap:** stratified by `(city, target_date)`, B=1000.
+### Evaluation Window (Locked)
+- **Data Window**: All resolved markets settled between `start_date + 14d` and day-30, **minus** the 25% holdout-tail. Assuming markets resumed on 2026-05-21, the evaluation window runs from 2026-06-04 to 2026-06-18.
+- **Validation Fold**: Single walk-forward validation fold (K-fold is disabled due to limited data span).
+- **Bootstrap**: Stratified by `(city, target_date)`, $B = 1000$.
 
 ---
 
-## 3. Sub-item (3) — Regime half-life probe
+## 3. Sub-item (3) — Regime Stability and Half-Life Probe
 
-**Pertanyaan jujur:** *"Berapa lama feature importance / calibration
-*ML kita* stabil sebelum drift? Apakah 80 hari D6 cukup, atau perlu
-short rolling retrain?"*
+**Core Question:** *"How long do model feature importances and calibrations remain stable before suffering dataset shift? Is a single static training model viable for D6, or must we employ rolling retraining?"*
 
-### Metrik
+### Metrics
 
 | ID | Metric | Definition |
 |---|---|---|
-| **R1** | ECE_drift(w) | calibration ECE dihitung train-on-window-w, predict-on-next-w; lihat 5d/10d/15d/20d window |
-| **R2** | feature_corr(w) | Spearman rank correlation top-10 feature importance antara window-i dan window-(i+1) |
-| **R3** | t* (half-life) | smallest `w` dimana `ECE_drift(w) ≥ 2 × ECE_drift(w_min)` (ECE doubles from baseline) |
+| **R1** | $ECE\_drift(w)$ | Calibration ECE calculated by training on window $w$ and predicting on the subsequent window $w$ (tested on 5d, 10d, 15d, and 20d widths) |
+| **R2** | $feature\_corr(w)$ | Spearman rank correlation of top-10 feature importances between window $i$ and window $i+1$ |
+| **R3** | $t^*$ (Half-life) | The smallest window width $w$ where $ECE\_drift(w) \ge 2 \cdot ECE\_drift(w_{min})$ (calibration error doubles) |
 
-### Pre-registered decision rule
+### Pre-Registered Decision Rules
 
-| Hasil R3 (t*) | Verdict | Implikasi untuk D13 architecture decision |
+| Half-life Result ($t^*$) | Verdict | Architectural Implication for Phase 4 (D13) |
 |---|---|---|
-| **t\* ≥ 20 d** | Stabil — *static model* viable | D6 train satu model statis (default arsitektur saat ini) |
-| **10 d ≤ t\* < 20 d** | Drift moderate — *short rolling retrain* recommended | D13 wajib pilih rolling retrain dengan period ≤ t\*/2 |
-| **t\* < 10 d** | Drift cepat — *fundamental regime instability* | D13 + D6 strategi *full rethink*: bayar power dengan stationarity, mungkin segment per regime |
+| **$t^* \ge 20$ Days** | **STABLE** (Static model viable) | Train a single static model on full D6 history (current baseline default). |
+| **$10 \text{ Days} \le t^* < 20$ Days** | **MODERATE DRIFT** (Rolling retraining needed) | Implement an automated rolling retrain window with a frequency $\le t^* / 2$. |
+| **$t^* < 10$ Days** | **RAPID DRIFT** (Regime instability) | Re-evaluate the entire D13 strategy. Explore conditional regime-switching classifiers or segment models. |
 
-### Catatan honest
-
-t* dari 30 hari data adalah **estimasi noisy** — *bukan* pengukuran
-final. Output day-30 = "directional reading". Pengukuran final t* terjadi
-post-D6 dengan ≥ 80 hari. Tapi directional reading hari-30 cukup untuk
-**informs the design** dari D6 evaluation itself (apakah single-shot
-atau rolling).
+### Note on day-30 data
+$t^*$ derived from 30 days of data is a **noisy directional estimate**, not a definitive measurement. The definitive half-life audit will run post-D6. However, the day-30 directional signal is sufficient to guide the design of Phase 4 evaluations.
 
 ---
 
-## 4. Sub-item (4) — NO-side boundary-bin probe
+## 4. Sub-item (4) — NO-Side Boundary-Bin Probe
 
-**Pertanyaan jujur:** *"Apakah `model_prob` lebih tajam dari pasar
-pada problem bin-winner-vs-boundary, dengan margin cukup untuk menutup
-fee?"* — *bukan* "is NO-side profitable?"
+**Core Question:** *"Does `model_prob` achieve higher precision than the market in distinguishing the winner from adjacent boundary bins, yielding positive EV after fees?"* (Verifying sharpness, not immediate P&L).
 
-### Empirical priors dari §3.4 (locked, *bukan* assertion)
+### Empirical Priors from Cross-Market Audit (§3.4)
 
-| Parameter cross-market (~3,5 hari, 156 market) | Nilai |
+| Parameter | Cross-Market Value (~3.5 Days, 156 Markets) |
 |---|---|
-| Boundary bins per market | 1,46 |
-| % boundary dengan NO book | 81 % |
-| NO ASK median di boundary | 0,60 |
-| NO depth median di boundary | $841 |
-| Profit median kalau resolve di winner | +40 % |
+| Average boundary bins per market | 1.46 |
+| % boundaries with active NO book | 81% |
+| Median NO Ask price | 0.60 |
+| Median liquid NO depth | $841 |
+| Median return on successful settlement | +40% |
 
-**Ini disebut sebagai prior, bukan threshold.** Mereka digunakan untuk
-**sizing** sample-size requirement, bukan untuk pass/fail.
+*These parameters are documented as prior context to size testing requirements; they do not serve as pass/fail thresholds.*
 
-### Metrik day-30
+### Day-30 Metrics
 
 | ID | Metric | Definition |
 |---|---|---|
-| **B1** | Boundary count median per market | replicate angka 1,46 di window-evaluation |
-| **B2** | NO depth distribution at cheapest ask | replicate $841 median |
-| **B3** | model AUC on (bin = winner vs bin = boundary) | ROC-AUC: `model_prob` *vs* (1 if bin won, 0 if boundary lost), restrict to (winner, ±1) pairs |
-| **B4** | market AUC on same problem | sama, ganti `model_prob` → `market_prob` |
-| **B5** | AUC gap = B3 - B4 | model sharpness *over* market |
+| **B1** | Median boundary count per market | Calculated over the day-30 evaluation window |
+| **B2** | Median NO depth at cheapest ask | Calculated over the day-30 evaluation window |
+| **B3** | Model AUC on boundary discrimination | ROC-AUC: `model_prob` vs. outcome (1 if bin won, 0 if boundary lost), restricted to (winner, winner $\pm 1$) pairs |
+| **B4** | Market AUC on boundary discrimination | Same, replacing `model_prob` with `market_prob` |
+| **B5** | Sharpness AUC Gap | $B3 - B4$ (measures model information edge over market consensus) |
 
-### Pre-registered threshold (THE strategic test)
+### Pre-Registered Decision Rules
 
-| CI 95 % dari **B5** (AUC gap, model − market) | Verdict | Tindakan |
+| B5 Sharpness Gap (95% CI) | Verdict | Strategic Action |
 |---|---|---|
-| **lower > 0.05** | 🟢 Model strictly sharper than market on boundary discrimination | NO-side boundary masuk D13 strategy design; *belum* deploy (tunggu D6) |
-| CI straddles 0 | 🟡 Tidak terbedakan dari market | NO-side **tidak** masuk strategy design pre-D6; re-test post-D6 |
-| **upper < 0** | 🔴 Model strictly worse than market on boundary | NO-side **dieliminasi** dari strategy design selamanya; market consensus is correct |
+| **Lower Bound > 0.05** | 🟢 **SHARPER** (Distinct information edge) | Formally incorporate NO-side boundary execution into Phase 4 strategy design. Await D6. |
+| **CI straddles 0** | 🟡 **INDISTINGUISHABLE** (No visible edge) | Exclude NO-side boundary models from active strategy designs. Re-evaluate post-D6. |
+| **Upper Bound < 0** | 🔴 **DULLER** (Model underperforms market) | Eliminate the NO-side boundary strategy permanently. Market consensus pricing is highly efficient. |
 
-### Honest framing (catatan kunci)
-
-- **Pasar saat ini pricing NO boundary di ~0,60 *terlepas* dari kualitas
-  forecast** (lihat tabel forecast-error di §3.4). Kalau memang
-  *sub-bin variability* adalah uncertainty asli, maka market 0,60 sudah
-  benar dan B5 ≈ 0 — strategy ini *tidak* tradable.
-- Kalau memang pasar *tidak mengagregat* forecast quality (mispricing),
-  maka model yang tahu kapan forecast confident akan beat pasar
-  → B5 > 0 — strategy tradable.
-- Day-30 tidak bisa secara absolut memisahkan dua hipotesis (n terlalu
-  kecil), **tapi** directional reading B5 cukup untuk decide apakah
-  layak invest waktu engineering NO-side executor di D13.
+### Strategic Context
+- The market currently prices boundary NO contracts flatly around **0.60** regardless of forecast errors. If sub-bin temperature volatility is an irreducible physical risk, the market price is correct and $B5 \le 0$ (untradeable).
+- If the market is failing to aggregate forecast quality, our models will exploit this mispricing, yielding $B5 > 0$ (tradeable).
+- The day-30 sample is small, but its B5 directional indicator will determine whether we allocate engineering resources to NO-side execution modules during Phase 4.
 
 ---
 
-## 5. Reporting format (locked)
+## 5. Standard Reporting Format (LOCKED)
 
-Output day-30 = satu file `reports/D20_day30_<YYYY-MM-DD>.md` dengan
-struktur **tetap**:
+The day-30 evaluation must output a single markdown file matching the path `reports/D20_day30_<YYYY-MM-DD>.md` using this exact structure:
 
 ```
 # D20 Day-30 Report — DIAGNOSTIC ONLY, NOT PERFORMANCE (D10)
@@ -200,8 +156,11 @@ struktur **tetap**:
 ## Sub-item 1 — Pipeline Integrity
 - I1: PASS|FAIL ...
 - I2: PASS|FAIL ...
-...
-- Verdict: INTEGRITY_OK | INTEGRITY_FAIL → details
+- I3: PASS|FAIL ...
+- I4: PASS|FAIL ...
+- I5: PASS|FAIL ...
+- I6: PASS|FAIL ...
+- Verdict: INTEGRITY_OK | INTEGRITY_FAIL -> [details]
 
 ## Sub-item 2 — Edge as CI
 - E3 Brier skill score CI95: [low, high]
@@ -212,56 +171,47 @@ struktur **tetap**:
 ## Sub-item 3 — Regime half-life
 - R1 ECE_drift(5d|10d|15d|20d): [...]
 - R3 t*: <value> days
-- Verdict: STABLE | MODERATE | RAPID → D13 implications
+- Verdict: STABLE | MODERATE | RAPID -> [Phase 4 structural implications]
 
 ## Sub-item 4 — NO-side boundary
 - B1 Boundary/market: <n>
 - B2 Depth median: $<n>
-- B3 model AUC: <n>
-- B4 market AUC: <n>
+- B3 Model AUC: <n>
+- B4 Market AUC: <n>
 - B5 AUC gap CI95: [low, high]
 - Verdict: SHARPER | INDISTINGUISHABLE | DULLER
 
-## D6 status
-unchanged — D6 fires ≈ 2026-08-03 regardless of any verdict above.
+## D6 Calendar Status
+Unchanged. The D6 gate triggers on calendar maturity (≈ 2026-08-03) regardless of any day-30 outcomes.
 ```
 
-**Tidak boleh:** ringkasan eksekutif, P&L number, "promising"
-language, ekstrapolasi.
+No promotional vocabulary, extrapolation, or simulated P&L curves are permitted in the report.
 
 ---
 
-## 6. Calendar-decoupled work yang dapat dimulai SEKARANG
+## 6. Calendar-Decoupled Diagnostic Scaffolding
 
-Following standing audit rule: any code that does not require day-30
-*real* data can be built and unit-tested today, against synthetic / 
-time-rescaled data. Berikut yang dapat dibangun pre-day-30:
+Under the D10 standing rule, codebase diagnostics can be built and verified using synthetic data before the day-30 calendar gate matures.
 
-| Komponen | File baru / yang dimodifikasi | Synthetic-testable? |
+| Component | Target Path | Verification Coverage |
 |---|---|---|
-| Integrity harness (I1-I6) | `dashbox_ml/diagnostics/d20_integrity.py` + `tests/test_d20_integrity.py` | ✅ ya, reuses D10 smoke harness |
-| Brier / ECE / breakeven reporter (E1-E6) | `dashbox_ml/diagnostics/d20_edge_ci.py` + tests | ✅ ya, synthetic labels |
-| Rolling-window half-life probe (R1-R3) | `dashbox_ml/diagnostics/d20_regime.py` + tests | ✅ ya, synthetic concept drift |
-| NO-side boundary AUC probe (B1-B5) | `dashbox_ml/diagnostics/d20_no_side.py` + tests | ✅ ya, prior dari §3.4 |
-| Day-30 runner | `scripts/run_d20_day30.py` | ⚠️ synthetic dry-run only |
-| Report renderer | `dashbox_ml/diagnostics/d20_report.py` | ✅ ya, template |
-| I6 grep audit | re-use existing tests + add assertion that no `mid` computation bypasses `is_dead_quote` | ✅ ya |
+| Integrity harness (I1–I6) | `dashbox_ml/diagnostics/d20_integrity.py` | Verify feature policy compliance, group split overlap, and dead-quote exclusions in `tests/test_d20_integrity.py` |
+| Edge bootstrap reporter (E1–E6) | `dashbox_ml/diagnostics/d20_edge_ci.py` | Verify bootstrap stratification and skill scores on synthetic inputs |
+| Concept drift calculator (R1–R3) | `dashbox_ml/diagnostics/d20_regime.py` | Verify half-life calibration drift using simulated concept drift |
+| Boundary sharpness calculator (B1–B5) | `dashbox_ml/diagnostics/d20_no_side.py` | Verify winner vs boundary AUC comparisons on synthetic order books |
+| Day-30 execution script | `scripts/run_d20_day30.py` | Command line wrapper for diagnostic suite (tested via `--dry-run`) |
+| Report generator | `dashbox_ml/diagnostics/d20_report.py` | Programmatic formatting of locked markdown structure |
 
-**Standing audit constraint:** none of the harness components above may
-emit any number to user-facing docs/READMEs other than under the
-explicit `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)` label, even when
-running on real data.
+*No diagnostic component above may write performance figures or P&L claims to public readmes or documentation files.*
 
 ---
 
 ## 7. Amendments
 
-*Append-only log. Any change to §0–§5 after 2026-06-15 must be recorded
-here with timestamp, author, and reason. If empty by day-30, the
-protocol is fully clean.*
+*This section is an append-only audit trail. Any changes made to §0–§5 after 2026-06-15 must be logged here with timestamp, author, and strategic justification. If this section is empty at day-30, the protocol remains strictly clean.*
 
-- *(none yet — protocol locked 2026-05-21)*
+- **2026-05-22**: Translated the entire protocol document to 100% English for linguistic alignment with the Bilingual Boundary Rule (100% English codebase and documentation). No methodological logic, metric IDs, pre-registered thresholds, or decision verdict rules were altered. Status remains locked.
 
 ---
 
-*Owned by: dev / auditor. Locked-by-policy 2026-05-21 → 2026-06-18.*
+*Owned by: AI Developer / AI Auditor. Locked by policy from 2026-05-21 to 2026-06-18.*

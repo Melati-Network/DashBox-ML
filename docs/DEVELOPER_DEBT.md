@@ -440,10 +440,7 @@ Mitigation: each interface is a **single method** with an identity default.
 | **D12.X.3** 🟢 `prob_win` calibration interface | D12.3 | **DONE 2026-05-21** — `dashbox_ml/inference/calibration.py`: abstract `Calibrator.transform(probs) -> probs` + `IdentityCalibrator` default + `build_calibrator(config)` factory. Identity clips into `[0,1]` and preserves NaN. Wired into `fusion.py._apply_m1_signal` after `norm.cdf(z)`; default identity ⇒ byte-identical with today's `prob_win = model_prob` (EEE §9.1 step 5). Phase 4 plugs in fitted isotonic/Platt/beta. **15/15 tests** in `tests/test_d12_x_3_calibration.py` incl. abstract enforcement + fusion byte-identical verification + breakdown record. | Identity | S–M (1–2d) → **DONE** |
 | **D12.X.5** 🟢 m3 magnitude sizing input | D12.5 | **DONE 2026-05-21** — `fusion.py`: new `m3_magnitude_weight` config (default `0.0`). Builds `m3_scale = 1 + weight × |pred_m3|` (clipped to `[0, 1]` magnitude, fail-safe NaN → 1.0). Applied as multiplicative scaler on `kelly × kelly_fraction` BEFORE the Kelly cap → cap still binds. Negative weight rejected on construction. Breakdown records `m3_magnitude_weight`. Default `0.0` = today's behaviour (m3 stays sign-veto only via `g_conflict`); decision whether to use the knob stays post-D6 (D12.5). **11/11 tests** in `tests/test_d12_x_5_m3_magnitude.py` incl. byte-identical default, magnitude clipping, NaN fail-safe, breakdown record. | OFF (weight=0) | S–M (1–2d) → **DONE** |
 
-**Acceptance D12.X.** Suite hijau dengan semua flag/default OFF (perilaku
-byte-identical dengan current). Phase 4 = ganti default value / fit
-real model, **bukan rebuild API**. Cross-refs: D6 (still gates value),
-D11 (slippage input for X.1), D14 (cost model for X.2 breaker).
+**Acceptance D12.X.** The test suite is green (passing) with all flags/defaults set to OFF (byte-identical behavior to current). Phase 4 = replace default values / fit the real models, **not rebuild the API**. Cross-refs: D6 (still gates value), D11 (slippage input for X.1), D14 (cost model for X.2 breaker).
 
 ## D13 — Strategy intent vs implementation (capture before data grows) 🔴
 
@@ -1223,7 +1220,7 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 | **D20.H.5** 🟢 Day-30 runner | **DONE 2026-05-21** — `dashbox_ml/diagnostics/d20_runner.py`: pure orchestrator `run_day30(...)` → `Day30Output(body, integrity, edge_ci, regime, no_side, written_to)`; calls H.1 + H.2 + placeholders for H.3/H.4 (until they land) + H.6, optionally writes `<output>/D20_day30_<date>.md`. `build_synthetic_dry_run_inputs()` ships a complete fixture so day-30 plumbing is testable today. **CLI** `scripts/run_d20_day30.py --dry-run --date … --output …` refuses real-mode loud until the on-disk adapter lands. Forbidden-phrases filter still active via H.6. **14/14 tests** in `tests/test_d20_h5_runner.py` (incl. CLI subprocess test). | §5 | S (1d) → **DONE** |
 | **D20.H.6** 🟢 Report renderer | **DONE 2026-05-21** — `dashbox_ml/diagnostics/d20_report.py`: pure renderer (no I/O), dataclasses `IntegrityResult` / `EdgeCIResult` / `RegimeResult` / `NoSideResult` with verdict properties derived from evidence (CI-tri-state for E/B, 20d/10d thresholds for R, INTEGRITY_OK on all-pass for I). Mandatory `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)` stamp in H1; forbidden-phrases filter (`promising`, `executive summary`, `ekstrapolasi`, …) raises `ReportContaminationError` on the assembled body — including operator-supplied detail strings. **28/28 tests** in `tests/test_d20_h6_report_renderer.py`. | §5 + §0 rule 4 | S–M (1–2d) → **DONE** |
 
-#### D20.G — Anti-contamination guards (kode menegakkan §0) 🟢 (4/4 — G.1+G.2+G.3+G.4 landed 2026-05-21)
+#### D20.G — Anti-contamination guards (code enforcing §0) 🟢 (4/4 — G.1+G.2+G.3+G.4 landed 2026-05-21)
 
 | Sub-item | Deliverable | Spec | Est. |
 |---|---|---|---|
@@ -1232,12 +1229,7 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 | **D20.G.3** 🟢 Pre-registration drift detector | **DONE 2026-05-21** — `dashbox_ml/diagnostics/d20_lock.py`: hardcoded `PROTOCOL_SHA256` (locked 2026-05-21) + `EXPECTED_METRIC_IDS` (20 IDs: I1–I6/E1–E6/R1–R3/B1–B5) + `EXPECTED_THRESHOLDS` (regime 20/10, no_side 0.05, holdout 0.25, ECE 10-bin, bootstrap B=1000, doubling 2.0). `verify_protocol_lock(path)` returns drift findings (empty = clean); checks: byte-exact SHA256, IDs present, code-side `RegimeResult`/`NoSideResult`/`holdout_tail.DEFAULT_FRACTION`/`compute_regime_halflife.doubling_factor` match locks. Failure message starts with `"protocol drift — log §7 amendment"` (operator instruction). Amendment ceremony documented in module docstring. **12/12 tests** in `tests/test_d20_g3_pre_registration_drift.py` (incl. synthetic drift detection via tmp protocol file, threshold strict-gt semantics). | §0 rule 2, §7 | S–M (1–2d) → **DONE** |
 | **D20.G.4** 🟢 D18 flag-flip gate | **DONE 2026-05-21** — `dashbox_ml/diagnostics/d18_flag_gate.py`: `verify_d18_flag_gate(config_path, protocol_path, commit_message_provider)` returns drift findings; `assert_d18_flag_gate(...)` raises `D18FlagFlipError`. Reads `features.derived_signals_enabled` from `config/config.yaml`; if true, requires EITHER a non-placeholder bullet in `D20_PROTOCOL.md` §7 Amendments OR `[D6-GATED-OVERRIDE]` tag in `HEAD` commit message (`default_commit_message_provider` uses `git log -1 --format=%B`). Operator-friendly error lists all three escape hatches: revert flag / append §7 / add commit tag. **17/17 tests** in `tests/test_d20_g4_d18_flag_gate.py` incl. live current-repo CI gate. | **D18** acceptance | S (0.5d) → **DONE** |
 
-**Acceptance D20.H + D20.G.** Semua 6 file harness ada & hijau pada
-synthetic + time-rescaled data; semua 4 guard aktif di CI; satu
-negative-test (sengaja flip flag tanpa amendment) merah by design.
-Phase 1.5 exit target ≈ **2026-06-14** (≥ 4 hari sebelum day-30
-fires 2026-06-18). Tidak satupun komponen di sini emit angka ke
-docs/README di luar label `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)`.
+**Acceptance D20.H + D20.G.** All 6 harness files are present and passing (green) on synthetic + time-rescaled data; all 4 guards are active in CI; one negative test (deliberate flag-flip without amendment) is failing (red) by design. Phase 1.5 exit target ≈ **2026-06-14** ($\ge 4$ days before day-30 fires on 2026-06-18). None of the components here emit metrics to docs/README outside the `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)` label.
 
 ---
 

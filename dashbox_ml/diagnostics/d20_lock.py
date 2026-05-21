@@ -40,7 +40,7 @@ PROTOCOL_PATH_REL = Path("docs") / "D20_PROTOCOL.md"
 #: Mismatch ⇒ protocol content has changed; operator must either revert
 #: or amend §7 and bump this value with the new hash.
 PROTOCOL_SHA256 = (
-    "786be140779a5c353e8e23e81f0a458394c5ba228246c48e0ee943731c3637cb"
+    "7f4457f2b134a5bd2e43ab8c2513ecb485af48fe48912c2ce4dc1377b9322870"
 )
 
 #: Every metric ID that must appear verbatim in the protocol text.

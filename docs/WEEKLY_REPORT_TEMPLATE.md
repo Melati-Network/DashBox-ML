@@ -1,7 +1,7 @@
 # DashBox-ML Weekly Report — Template
 
-> Copy file ini setiap minggu dan rename ke `WEEKLY_REPORT_W<NN>.md`.
-> Contoh: `WEEKLY_REPORT_W01.md`, `WEEKLY_REPORT_W02.md`, ...
+> Copy this file weekly and rename it to `WEEKLY_REPORT_W<NN>.md`.
+> Example: `WEEKLY_REPORT_W01.md`, `WEEKLY_REPORT_W02.md`, ...
 >
 > ⚠️ Until **D6** (≥ ~80 days, ≈ 2026-08-03) every metric here is
 > **plumbing only — not performance** (`docs/DEVELOPER_DEBT_PLAN.md`).
