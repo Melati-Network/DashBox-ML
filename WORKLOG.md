@@ -1,5 +1,105 @@
 # DashBox-ML Worklog
 
+## 2026-05-21: Phase 1.5 minggu-3 — D20.H.2 + D20.H.5 (critical path COMPLETE)
+
+**By:** AI Dev (continuation; user approved "lanjut minggu 3").
+
+### Significance
+
+**Critical-path Phase 1.5 minimum is now COMPLETE.** With D20.G.1 ✅ +
+D20.H.1 ✅ + D20.H.5 ✅, the day-30 protocol (locked 2026-05-21, fires
+2026-06-18) can now produce a valid §5 deliverable today using the
+synthetic dry-run fixture. Operator workflow:
+``python scripts/run_d20_day30.py --dry-run --date 2026-06-18 --output reports/``
+→ `reports/D20_day30_2026-06-18.md` with mandatory DIAGNOSTIC ONLY
+stamp + forbidden-phrases filter active.
+
+Remaining Phase 1.5 work is **quality** (H.3 regime half-life, H.4
+NO-side boundary, G.3 pre-registration drift detector, G.4 D18
+flag-flip gate, D12.X interface skeletons, D13.X.5.1 knob plumbing)
+— not blockers for day-30 fire.
+
+### Change
+
+- **D20.H.2 🟢** — `dashbox_ml/diagnostics/d20_edge_ci.py`:
+  `compute_edge_ci(predictions, …)` → `(EdgeCIResult, extras)`.
+  - E1 / E2 Brier point estimates.
+  - E3 Brier skill score (`1 − E1/E2`) **CI95 stratified bootstrap**
+    on `(city, target_date)`, B=1000 default, RNG seed-reproducible
+    (same seed → identical CI).
+  - E4 10-bin ECE point estimate.
+  - E5 hit-rate-above-breakeven CI95 — within `decided_col` rows;
+    "win" is `realized_return ≥ E6` if `realized_return_col`
+    provided, else `outcome==1`.
+  - E6 breakeven `feeRate · p_med · (1 − p_med) + spread_med` in
+    price-point space (D14 cost_model conventions).
+  - Degenerate inputs (empty / single group / missing columns /
+    perfect market) raise loud or return well-defined sentinels
+    (E2=0 + E1=0 → skill=0; E2=0 + E1>0 → skill=−inf).
+- **D20.H.5 🟢** — `dashbox_ml/diagnostics/d20_runner.py`:
+  `run_day30(...)` pure orchestrator returning
+  `Day30Output(body, integrity, edge_ci, edge_ci_extras, regime,
+  no_side, written_to)`. Calls H.1 (integrity) → H.2 (edge-CI) →
+  placeholders for H.3 (regime — STABLE / t*=None) and H.4 (NO-side
+  — INDISTINGUISHABLE / B5=(0,0)) → H.6 (renderer). Each
+  placeholder is honest (verdict + zero numbers), real
+  `RegimeResult` / `NoSideResult` instances can be passed once H.3
+  /H.4 land. Optional `output_dir` writes
+  `<dir>/D20_day30_<date>.md`. Forbidden-phrases filter still active.
+  `build_synthetic_dry_run_inputs(seed=…)` ships a complete fixture
+  (feature lists, group-disjoint splits, 1:1 keys, GATE results,
+  tempdir registry+snapshot, dead-quote frame, predictions) so the
+  protocol is testable end-to-end without any real artefacts.
+- **CLI** — `scripts/run_d20_day30.py`: `--dry-run` (default true)
+  drives the synthetic fixture; `--date`, `--output`, `--d6-fire-date`,
+  `-v`. Refuses real-mode loud (`returncode=2`, stderr "not yet
+  wired") until the on-disk adapter is built — never silently emits
+  a report from missing real data.
+
+### Files
+
+- `dashbox_ml/diagnostics/d20_edge_ci.py` (new, ~225 LOC).
+- `dashbox_ml/diagnostics/d20_runner.py` (new, ~210 LOC).
+- `scripts/run_d20_day30.py` (new CLI).
+- `tests/test_d20_h2_edge_ci.py` (new, 26 tests).
+- `tests/test_d20_h5_runner.py` (new, 14 tests; incl. subprocess CLI).
+
+### Verification
+
+- `python -m pytest tests/` → **259 passed, 0 failed, 0 skipped**
+  (219 → 259, +40 new this session). No regressions in any prior
+  Phase 1.5 work or D4/D5/D8/D10/D11/D14/D15/D17/D18/D19 suites.
+  20 numpy `RuntimeWarning: invalid value encountered in divide`
+  pre-existing (D5 corr-guard synthetic), unaffected by this work.
+- Targeted: D20.H.2 26/26 (incl. seed-reproducibility,
+  CI lower > 0 when model strictly better, CI upper < 0 when worse);
+  D20.H.5 14/14 (incl. end-to-end write, placeholder verdicts when
+  H.3/H.4/predictions absent, refuse-on-real-mode, subprocess CLI).
+
+### Debt/status
+
+- **Closed (🟢):** D20.H.2, D20.H.5 (2 sub-items this session;
+  cumulative 7/16 Phase 1.5 closed).
+- **Open (🔴):** D20.H.3 (regime half-life), D20.H.4 (NO-side
+  boundary), D20.G.3 (pre-registration drift detector), D20.G.4
+  (D18 flag-flip gate), D12.X.1/.2/.3/.5, D13.X.5.1 (9 sub-items
+  remaining).
+- **Critical-path Phase 1.5: COMPLETE** ✅✅✅ — D20.G.1 ✅ + D20.H.1
+  ✅ + D20.H.5 ✅. Day-30 protocol can fire 2026-06-18.
+
+### Hard rule re-asserted
+
+- H.2: bootstrap is seed-locked so reruns produce identical CIs;
+  no real data touched by tests.
+- H.5: synthetic dry-run fixture is the ONLY mode wired; CLI refuses
+  real-mode loud rather than silently producing a contaminated
+  report.
+- H.6 forbidden-phrases filter remains the structural safeguard.
+- `D20_PROTOCOL.md` §7 Amendments still empty (protocol clean,
+  locked 2026-05-21).
+
+---
+
 ## 2026-05-21: Phase 1.5 minggu-2 — D20.H.6 + D20.H.1 landed (harness foundation)
 
 **By:** AI Dev (continuation of week-1; user approved "push dulu, lanjut minggu 2").

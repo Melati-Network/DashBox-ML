@@ -234,7 +234,7 @@ real slippage; D1–D15 Acceptances closeable.
 | **D18** (wire derived signals → training features) | post-audit | scaffold now / **value gated by D6** | 🟡 2026-05-19 — calendar-decoupled scaffold landed: feature_policy D18 firewall groups + `derived_signals.py` gated 1:1 join (default OFF = byte-identical) + config/CLI wiring; 12 D18 tests, D4/D10 updated, suite 122 green. Flag-ON + value claim still D6-gated by design (audit standing rule) |
 | **D19** (D17 over-flag fix: conjunction guard) | post-audit | done / threshold D6 | 🟢 RESOLVED 2026-05-19 — `apply_market_gap_guard` + shared `_has_recent_market_activity` predicate: stale ∧ no recent ticks ⇒ benign MARKET_GAP (`[INFO]`, GATE OK); stale ∧ recent ticks ⇒ STALE_COLLECTOR kept. Both D17 rules, never overrides CORRUPT; 9 tests, D17 unaffected, suite 130 green. Shared defn for collector C5; only `lag_h` post-D6 |
 | **D20** (day-30 pre-registered diagnostic + regime half-life probe) | post-audit | scaffold now / **run at day-30 (pre-D6, non-gating); interpret post-D6** | 🔴 2026-05-19 — surfaced by consultation: 2-clock tension (statistical power vs stationarity). Does **NOT** move D6 (still the sole value-claim gate). Adds a *pre-registered* day-30 checkpoint whose deliverable is **diagnostics, not go/no-go**: pipeline integrity on real data + edge-as-CI vs breakeven (green only if CI-lower > breakeven) + regime half-life probe (retunes static-vs-rolling **D13** architecture). Eval protocol locked BEFORE the look (anti-forking-paths). Day-30 numbers NEVER quoted as performance (D10 rule) |
-| **D20.H.1–.6** (day-30 diagnostic harness — code) | **1.5** | no (calendar-decoupled per `D20_PROTOCOL.md` §6) | 🟡 2/6 done 2026-05-21 — **H.1 (integrity I1–I6)** 🟢 `dashbox_ml/diagnostics/d20_integrity.py` (27/27 tests); **H.6 (report renderer)** 🟢 `dashbox_ml/diagnostics/d20_report.py` (28/28 tests, forbidden-phrases filter + verdict-derivation dataclasses); H.2 (edge-CI), H.3 (regime half-life), H.4 (NO-side), H.5 (day-30 runner) pending |
+| **D20.H.1–.6** (day-30 diagnostic harness — code) | **1.5** | no (calendar-decoupled per `D20_PROTOCOL.md` §6) | 🟡 4/6 done 2026-05-21 — **H.1** 🟢 `dashbox_ml/diagnostics/d20_integrity.py` (27/27); **H.6** 🟢 `dashbox_ml/diagnostics/d20_report.py` (28/28); **H.2** 🟢 `dashbox_ml/diagnostics/d20_edge_ci.py` (26/26, stratified bootstrap B=1000, seed-reproducible); **H.5** 🟢 `dashbox_ml/diagnostics/d20_runner.py` + `scripts/run_d20_day30.py` CLI (14/14, synthetic dry-run end-to-end). H.3 (regime half-life), H.4 (NO-side) pending |
 | **D20.G.1–.4** (anti-contamination guards — code enforces §0) | **1.5** | no | 🟡 2/4 done 2026-05-21 — **G.1 (holdout-tail enforcer)** 🟢 `dashbox_ml/diagnostics/holdout_tail.py` (17/17 tests); **G.2 (placeholder-threshold tripwire)** 🟢 `fusion.py` + `config.yaml` (9/9 tests); G.3 (pre-registration drift detector) + G.4 (D18 flag-flip gate) pending |
 | **D12.X.1/.2/.3/.5** (interface skeletons; values stay Phase 4) | **1.5** | no (interface) / yes (values → P4) | 🔴 added 2026-05-21 — split from D12.1/.2/.3/.5: interface = code-only with identity defaults (byte-identical today); Phase 4 only swaps the implementation |
 | **D17.V.1** (explicit `MARKET_GAP` verdict) | **1.5** | no | 🟢 DONE 2026-05-21 — `apply_market_gap_detection` in `scripts/analyze_ingestion.py` relabels `OK` cities with fresh weather but no recent market activity as `MARKET_GAP` (cohort-relative; shared `_has_recent_market_activity` predicate with D19); 8/8 tests, existing D17+D19 16/16 still green. Threshold calibration stays post-D6 |
@@ -245,9 +245,10 @@ real slippage; D1–D15 Acceptances closeable.
 > no test reads the moved docs). Calendar-decoupled, not D6-blocking.
 
 **Critical path to a trustworthy first trade:**
-D13.5 → D10 → D14(code) → D15 → D11 → D3 → **D20.G.1 + D20.H.1 +
-D20.H.5** (Phase 1.5 minimum, in time for day-30 fire 2026-06-18) →
-**D6 wait** → D12.3 + D14 #5 calibration.
+D13.5 → D10 → D14(code) → D15 → D11 → D3 → **D20.G.1 ✅ + D20.H.1 ✅ +
+D20.H.5 ✅** (Phase 1.5 minimum complete 2026-05-21; day-30 protocol
+can fire 2026-06-18 with synthetic dry-run or once a real-data adapter
+lands) → **D6 wait** → D12.3 + D14 #5 calibration.
 
 *Owner: ML/dev. Re-sequence when an item's Acceptance closes or a new
 debt lands. Linked from `README.md` and `DEVELOPER_DEBT.md`.*
