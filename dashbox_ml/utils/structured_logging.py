@@ -203,6 +203,14 @@ class PipelineLogger:
         with a UTC timestamp and the stage name in the text log; on the
         console the raw line is printed (unchanged) so existing TTY UX
         is preserved.
+
+        The child process inherits ``PYTHONUNBUFFERED=1`` so it flushes
+        ``print``/``logging`` output line-by-line to the captured pipe
+        instead of block-buffering (8 KB+). Without this flag a silent
+        long-running stage (e.g. LightGBM with ``verbose=-1``) can cause
+        the audit log to appear frozen for minutes even though the child
+        is making progress — and on Windows PIPE backpressure can stall
+        the child entirely. Costs nothing on stages that already flush.
         """
         start = time.time()
         self.log_event(
@@ -211,9 +219,12 @@ class PipelineLogger:
             stage=stage,
         )
 
+        env = os.environ.copy()
+        env["PYTHONUNBUFFERED"] = "1"
         proc = subprocess.Popen(
             cmd,
             cwd=cwd,
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             bufsize=1,
