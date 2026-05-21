@@ -483,3 +483,10 @@ backtest:
   trailing_stop_pct: 0.15
   hard_stop_pct: 0.15
   target_exit_pct: 0.25
+
+# --- Shadow Trading Framework Config (Modal Bawaan $1000) ---
+shadow_trading:
+  bankroll_usd: 1000.0          # default virtual balance
+  dry_run: true                 # virtual simulation only
+  output_dir: "data/shadow_trades"
+  daily_drawdown_limit: 0.10     # daily drawdown cut breaker (10% per EEE §11.4)

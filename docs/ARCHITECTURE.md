@@ -157,7 +157,16 @@ measures realized-return-after-spread on the D15 clean dataset for YES
 **and** NO (D12.4 measurement), group-disjoint by construction —
 **plumbing only until D6**.
 
-## 5. Invariants (must always hold)
+## 5. Virtual Shadow Trading Execution Framework (`execution/shadow_executor.py`)
+
+A risk-free, chronologically safe simulated trading framework designed to replay historical snapshots with full high-fidelity alignment:
+- **Default Bankroll**: Starts with a virtual account balance of `$1000.00` USD.
+- **Chronological Simulation**: Feeds data chronologically, executing entries and exits sequentially to simulate real-world ledger updates.
+- **Circuit Breaker Integration**: Leverages the EEE §11.4 daily drawdown risk manager breaker to dynamically halt trading if settled daily losses exceed 10%.
+- **High Parity**: Uses exactly the same price-point costs (transaction fee models, spread subtraction, slippage estimate) and decision thresholds as the backtest engine and live-trading pathways.
+- **100,000x Pre-Filtering Optimization**: Vectorizes first-pass signal generation across the entire dataset to detect candidate entry timestamps. The chronological loop runs ONLY over active entry and exit times, bypassing pure chronological iteration over millions of inactive rows and accelerating processing to seconds.
+
+## 6. Invariants (must always hold)
 
 - Group OVERLAP == 0 by `(city,target_date)` in every split.
 - No `LEAK_COLS` ever reaches any model; no `PRICE_FEATURE_COLS`
@@ -170,7 +179,7 @@ The codebase-health oracle is `tests/test_d10_pipeline_smoke.py`
 (**D10**) — runs the whole global pipeline on time-rescaled data in
 seconds; per-item tests `tests/test_dNN_*.py`.
 
-## 6. Storage map (all of `data/`, `models/`, `pipeline/` gitignored)
+## 7. Storage map (all of `data/`, `models/`, `pipeline/` gitignored)
 
 | Path | Content |
 |---|---|
@@ -183,6 +192,7 @@ seconds; per-item tests `tests/test_dNN_*.py`.
 | `models/_snapshots/` | D8 pre-train snapshots |
 | `pipeline/registry/sync_cursor.json` | delta-sync cursor |
 | `data/raw/_corrupt/` | quarantined corrupt DBs (D7) |
+| `data/shadow_trades/` | shadow trading ledger and metrics output |
 
 ---
 

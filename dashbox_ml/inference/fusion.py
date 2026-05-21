@@ -183,7 +183,7 @@ class FusionEngine:
         return df
 
     # ---- core ------------------------------------------------------- #
-    def fuse(self, df: pd.DataFrame) -> pd.DataFrame:
+    def fuse(self, df: pd.DataFrame, now: Optional[datetime] = None) -> pd.DataFrame:
         # D20.G.2: hard refuse when strict mode is on AND the threshold
         # is still the placeholder. Belt-and-braces vs the __init__ WARN.
         if self.strict_thresholds and not self.min_net_return_calibrated:
@@ -337,7 +337,8 @@ class FusionEngine:
         # D12.X.2 — portfolio-level breaker check (default
         # PassThroughRiskManager ⇒ always allows). When tripped, all
         # decisions this batch become NO_TRADE — EEE §11.4 semantics.
-        now = datetime.now(tz=timezone.utc)
+        if now is None:
+            now = datetime.now(tz=timezone.utc)
         breaker_allowed, breaker_reason = self.risk_manager.check_breaker(now)
         if not breaker_allowed:
             logger.warning(
@@ -420,9 +421,9 @@ class FusionEngine:
         ]:
             logger.info(line)
 
-    def generate_decisions(self, df: pd.DataFrame) -> pd.DataFrame:
+    def generate_decisions(self, df: pd.DataFrame, now: Optional[datetime] = None) -> pd.DataFrame:
         """BUY_YES rows with the §9.2 schema + columns the backtest needs."""
-        df = self.fuse(df)
+        df = self.fuse(df, now=now)
         out = df[df["signal"] == "BUY_YES"].copy()
 
         schema = [  # EEE §9.2
