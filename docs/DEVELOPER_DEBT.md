@@ -463,12 +463,18 @@ NOT do (or only does implicitly) and must not be forgotten:
    but it must not blind us to mispriced far bins (EEE §9.3). Decide if
    this is worth a config gate after D6.
 
-   - **D13.X.5.1 (code-only plumbing, Phase 1.5) 🔴** (auditor split
-     2026-05-21): tambah `inference.forecast_window_k: null` config
-     (default `null` = disabled = today's behaviour). Bila set, fusion
-     membatasi scoring ke ±k bins dari forecast peak. Tes: default
-     `null` → byte-identical; nilai > 0 → narrower decision set.
-     **Decision *apakah pakai* tetap post-D6.** Est: S (1d).
+   - **D13.X.5.1 (code-only plumbing, Phase 1.5) 🟢 (2026-05-21)** —
+     `config/config.yaml` `inference.forecast_window_k: null` (default
+     DISABLED = today's behaviour, byte-identical). `fusion.py`
+     `FusionEngine.__init__` reads the knob; in `fuse()` adds a
+     `g_window` guard: `dist = |bin − pred_m1_temp_regression|`;
+     `g_window = dist.isna() | (dist ≤ k)` (NaN forecast fail-safe →
+     don't drop). Breakdown records `fail_forecast_window` count and
+     the active `forecast_window_k` value. **Decision whether to use
+     this knob stays post-D6** (D13.1). **8/8 tests** in
+     `tests/test_d13_x_5_1_forecast_window.py` (k=0/1/10 narrowing,
+     NaN-forecast fail-safe, real config default-null assertion,
+     breakdown record fidelity).
 2. **Timing intelligence is learned, not engineered.** "Market gets busy
    < n h before peak", "impossible bins resolve < n h before peak",
    "enter only near the peak" — the doc supports this via regime,
@@ -1217,14 +1223,14 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 | **D20.H.5** 🟢 Day-30 runner | **DONE 2026-05-21** — `dashbox_ml/diagnostics/d20_runner.py`: pure orchestrator `run_day30(...)` → `Day30Output(body, integrity, edge_ci, regime, no_side, written_to)`; calls H.1 + H.2 + placeholders for H.3/H.4 (until they land) + H.6, optionally writes `<output>/D20_day30_<date>.md`. `build_synthetic_dry_run_inputs()` ships a complete fixture so day-30 plumbing is testable today. **CLI** `scripts/run_d20_day30.py --dry-run --date … --output …` refuses real-mode loud until the on-disk adapter lands. Forbidden-phrases filter still active via H.6. **14/14 tests** in `tests/test_d20_h5_runner.py` (incl. CLI subprocess test). | §5 | S (1d) → **DONE** |
 | **D20.H.6** 🟢 Report renderer | **DONE 2026-05-21** — `dashbox_ml/diagnostics/d20_report.py`: pure renderer (no I/O), dataclasses `IntegrityResult` / `EdgeCIResult` / `RegimeResult` / `NoSideResult` with verdict properties derived from evidence (CI-tri-state for E/B, 20d/10d thresholds for R, INTEGRITY_OK on all-pass for I). Mandatory `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)` stamp in H1; forbidden-phrases filter (`promising`, `executive summary`, `ekstrapolasi`, …) raises `ReportContaminationError` on the assembled body — including operator-supplied detail strings. **28/28 tests** in `tests/test_d20_h6_report_renderer.py`. | §5 + §0 rule 4 | S–M (1–2d) → **DONE** |
 
-#### D20.G — Anti-contamination guards (kode menegakkan §0) 🟡 (3/4 — G.1+G.2+G.3 landed 2026-05-21)
+#### D20.G — Anti-contamination guards (kode menegakkan §0) 🟢 (4/4 — G.1+G.2+G.3+G.4 landed 2026-05-21)
 
 | Sub-item | Deliverable | Spec | Est. |
 |---|---|---|---|
 | **D20.G.1** 🟢 Holdout-tail isolation enforcer | **DONE 2026-05-21** — `dashbox_ml/diagnostics/holdout_tail.py`: `get_holdout_tail(resolutions, fraction=0.25, time_col="terminal_at", market_id_col="condition_id")` + `assert_no_holdout_touched(df, holdout_ids, unlock_holdout=False, context="")` + `HoldoutContamination` (subclass `AssertionError`). Unresolved markets excluded, ties broken deterministically, missing market-id col fails loud even with `unlock_holdout`. **17/17 tests** in `tests/test_d20_g1_holdout_tail.py`. Wire-up at training/inference/backtest entry points is per-consumer decision (gate is opt-in by passing the holdout set). | §0 rule 5 | S–M (1–2d) → **DONE** |
 | **D20.G.2** 🟢 Placeholder-threshold tripwire | **DONE 2026-05-21** — `dashbox_ml/inference/fusion.py`: new `PlaceholderThresholdError`, `min_net_return_calibrated` (default `False` = today's state) + `strict_thresholds` (default `False`) config. Default = one-time loud WARN on `__init__` + `placeholder_warning` field + `min_net_return_calibrated` in signal_breakdown. `strict_thresholds: true` AND uncalibrated → `fuse()` refuses with `PlaceholderThresholdError`. `config/config.yaml` documented. Behaviour byte-identical with both defaults. **9/9 tests** in `tests/test_d20_g2_placeholder_tripwire.py`. | **D14** #5, §0 rule 1 | S (0.5d) → **DONE** |
 | **D20.G.3** 🟢 Pre-registration drift detector | **DONE 2026-05-21** — `dashbox_ml/diagnostics/d20_lock.py`: hardcoded `PROTOCOL_SHA256` (locked 2026-05-21) + `EXPECTED_METRIC_IDS` (20 IDs: I1–I6/E1–E6/R1–R3/B1–B5) + `EXPECTED_THRESHOLDS` (regime 20/10, no_side 0.05, holdout 0.25, ECE 10-bin, bootstrap B=1000, doubling 2.0). `verify_protocol_lock(path)` returns drift findings (empty = clean); checks: byte-exact SHA256, IDs present, code-side `RegimeResult`/`NoSideResult`/`holdout_tail.DEFAULT_FRACTION`/`compute_regime_halflife.doubling_factor` match locks. Failure message starts with `"protocol drift — log §7 amendment"` (operator instruction). Amendment ceremony documented in module docstring. **12/12 tests** in `tests/test_d20_g3_pre_registration_drift.py` (incl. synthetic drift detection via tmp protocol file, threshold strict-gt semantics). | §0 rule 2, §7 | S–M (1–2d) → **DONE** |
-| **D20.G.4** D18 flag-flip gate | Test/script yang assert: `features.derived_signals_enabled=true` butuh amendment entry di `D20_PROTOCOL.md` §7 atau commit-message tag `[D6-GATED-OVERRIDE]`. Mencegah unintentional flip. | **D18** acceptance | S (0.5d) |
+| **D20.G.4** 🟢 D18 flag-flip gate | **DONE 2026-05-21** — `dashbox_ml/diagnostics/d18_flag_gate.py`: `verify_d18_flag_gate(config_path, protocol_path, commit_message_provider)` returns drift findings; `assert_d18_flag_gate(...)` raises `D18FlagFlipError`. Reads `features.derived_signals_enabled` from `config/config.yaml`; if true, requires EITHER a non-placeholder bullet in `D20_PROTOCOL.md` §7 Amendments OR `[D6-GATED-OVERRIDE]` tag in `HEAD` commit message (`default_commit_message_provider` uses `git log -1 --format=%B`). Operator-friendly error lists all three escape hatches: revert flag / append §7 / add commit tag. **17/17 tests** in `tests/test_d20_g4_d18_flag_gate.py` incl. live current-repo CI gate. | **D18** acceptance | S (0.5d) → **DONE** |
 
 **Acceptance D20.H + D20.G.** Semua 6 file harness ada & hijau pada
 synthetic + time-rescaled data; semua 4 guard aktif di CI; satu

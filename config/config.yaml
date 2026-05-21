@@ -332,6 +332,16 @@ inference:
   min_net_return_calibrated: false
   strict_thresholds: false
 
+  # --- D13.X.5.1 forecast-window knob (Phase 1.5 plumbing) ---
+  # When set to a positive integer K, fusion restricts the decision set
+  # to bins within ±K of the m1 forecast peak (`pred_m1_temp_regression`).
+  # Default `null` = DISABLED → behaviour byte-identical with today.
+  # The DECISION whether to actually use this knob is post-D6 (D13.1);
+  # only the plumbing is in place now so the switch is one-line when
+  # the data is large enough to validate it. Cross-ref:
+  # `DEVELOPER_DEBT.md` D13.X.5.1 + D13.1.
+  forecast_window_k: null
+
   # D5: inference-side circularity guard. corr(model_prob, market_prob)
   # is computed + recorded (signal_breakdown.json) on every decision run;
   # |corr| >= market_corr_warn → loud warning. suppress_on_market_corr

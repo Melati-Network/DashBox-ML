@@ -1,5 +1,96 @@
 # DashBox-ML Worklog
 
+## 2026-05-21: Phase 1.5 minggu-6 — D20.G.4 + D13.X.5.1 (D20.G 4/4 COMPLETE)
+
+**By:** AI Dev (continuation; user approved "lanjut minggu 6").
+
+### Significance
+
+- **D20.G anti-contamination guards 4/4 complete.** All four guards
+  (holdout-tail / placeholder-threshold / protocol drift / D18
+  flag-flip) now stand between operator action and accidental
+  contamination of the locked protocol.
+- **Cumulative Phase 1.5: 12/16 sub-items closed.** Only 4 remain —
+  the D12.X interface skeletons.
+
+### Change
+
+- **D20.G.4 🟢** — `dashbox_ml/diagnostics/d18_flag_gate.py`:
+  - `verify_d18_flag_gate(config_path, protocol_path,
+    commit_message_provider)` → drift findings (empty = clean).
+  - Reads `features.derived_signals_enabled` from
+    `config/config.yaml`. If true, requires EITHER a real (non-
+    placeholder) bullet in `D20_PROTOCOL.md` §7 Amendments OR
+    `[D6-GATED-OVERRIDE]` tag in the HEAD commit message
+    (`default_commit_message_provider` uses `git log -1 --format=%B`).
+  - Operator-friendly error message lists all three escape hatches:
+    revert the flag, append §7 amendment, or add the commit tag.
+  - `assert_d18_flag_gate(...)` convenience wrapper raises
+    :class:`D18FlagFlipError` when the gate finds drift — for use in
+    entry points that must refuse rather than just warn.
+  - `_amendment_section_has_entries(text)` parses §7 and treats the
+    locked placeholder ``"*(none yet — protocol locked YYYY-MM-DD)*"``
+    as empty; any other bullet counts as a real amendment.
+  - 17/17 tests in `tests/test_d20_g4_d18_flag_gate.py` incl.
+    `test_current_repo_d18_flag_gate_clean` (the live CI gate that
+    runs on the actual repo state).
+- **D13.X.5.1 🟢** — forecast-window knob plumbing:
+  - `config/config.yaml`: `inference.forecast_window_k: null`
+    (default DISABLED) with operator comment explaining the post-D6
+    decision boundary (D13.1).
+  - `dashbox_ml/inference/fusion.py`: `FusionEngine.__init__` reads
+    the knob. In `fuse()` a new guard `g_window` is computed:
+    ``dist = |bin − pred_m1_temp_regression|`` then
+    ``g_window = dist.isna() | (dist <= k)``. NaN forecast peak
+    fails SAFE (keep the row — knob can't apply). Combined with the
+    existing guards. Default `None` → `g_window` is all-True →
+    behaviour byte-identical with today.
+  - Breakdown records `fail_forecast_window` count + the active
+    `forecast_window_k` value.
+  - 8/8 tests in `tests/test_d13_x_5_1_forecast_window.py` incl.
+    k=0/1/10 narrowing, NaN-forecast fail-safe, real config
+    default-null assertion, breakdown record fidelity.
+
+### Files
+
+- `dashbox_ml/diagnostics/d18_flag_gate.py` (new, ~175 LOC).
+- `dashbox_ml/inference/fusion.py` (modified — `forecast_window_k`
+  read + `g_window` guard + breakdown records).
+- `config/config.yaml` (modified — `forecast_window_k: null` with
+  comment).
+- `tests/test_d20_g4_d18_flag_gate.py` (new, 17 tests).
+- `tests/test_d13_x_5_1_forecast_window.py` (new, 8 tests).
+
+### Verification
+
+- `python -m pytest tests/` → **339 passed, 0 failed, 0 skipped**
+  (314 → 339, +25 new this session). No regressions; existing
+  fusion / backtest / inference tests all still green with the
+  default-null knob (g_window all-True).
+- Targeted: D20.G.4 17/17; D13.X.5.1 8/8.
+
+### Debt/status
+
+- **Closed (🟢):** D20.G.4, D13.X.5.1 (2 sub-items this session;
+  cumulative 12/16 Phase 1.5 closed).
+- **D20.G family: 🟢 complete** (4/4 guards).
+- **D20.H family: 🟢 complete** (6/6 harness components).
+- **D17.V.1 ✅, D20.G.1 ✅, D20.H.5 ✅** critical-path stays complete.
+- **Open (🔴):** D12.X.1/.2/.3/.5 (4 interface skeletons remaining).
+
+### Hard rule re-asserted
+
+- G.4 is enforcement-by-CI: a future attempt to silently flip the
+  D18 flag now fails the test suite immediately. The amendment
+  workflow (§7 entry) and the commit-tag workflow are both
+  documented as legitimate escape hatches.
+- D13.X.5.1 is plumbing ONLY: default-null means today's decision
+  set is identical; the DECISION to use the knob is post-D6
+  (D13.1). Phase 4 = flip one config value, not touch fusion code.
+- `D20_PROTOCOL.md` §7 Amendments still empty; SHA256 byte-locked.
+
+---
+
 ## 2026-05-21: Phase 1.5 minggu-5 — D20.H.4 + D20.G.3 (D20.H 6/6 COMPLETE)
 
 **By:** AI Dev (continuation; user approved "lanjut minggu 5").

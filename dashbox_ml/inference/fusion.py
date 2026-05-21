@@ -108,6 +108,14 @@ class FusionEngine:
         self.extended_win_thr = float(inf.get("extended_hold_threshold", 0.85))
         self.extended_max_hours = float(inf.get("extended_hold_max_hours", 8.0))
         self.sigma_proxy = inf.get("sigma_proxy", "fc_disagreement_plus_half")
+        # D13.X.5.1 — forecast-window knob (Phase 1.5 plumbing). When set
+        # to a positive integer, fusion restricts scoring to bins within
+        # ±k of the m1 forecast peak. Default `None` ⇒ disabled (decision
+        # set unchanged → byte-identical with today). The DECISION whether
+        # to use this knob is post-D6 (D13.1); only the plumbing lands now.
+        _k = inf.get("forecast_window_k", None)
+        self.forecast_window_k: Optional[int] = (
+            int(_k) if _k is not None else None)
         self._last_breakdown: Dict = {}
 
     # ---- helpers ---------------------------------------------------- #
@@ -220,9 +228,20 @@ class FusionEngine:
         g_imp = is_imp <= self.is_impossible_block                    # Hermes block
         # doc l.762: magnitude says strongly up but sign model says down
         g_conflict = ~((pred_ret > self.return_conflict_hi) & (ret_sign == -1))
+        # D13.X.5.1 — forecast-window knob (default disabled → all True)
+        if self.forecast_window_k is None:
+            g_window = pd.Series(True, index=df.index)
+        else:
+            _peak = pd.to_numeric(
+                df.get("pred_m1_temp_regression", np.nan), errors="coerce")
+            _bin = pd.to_numeric(df["bin"], errors="coerce")
+            # Within ±k of forecast peak. NaN forecast ⇒ no narrowing
+            # (fail-safe: don't drop rows when the knob can't apply).
+            dist = (_bin - _peak).abs()
+            g_window = dist.isna() | (dist <= float(self.forecast_window_k))
 
         tradeable = (g_dir & g_edge & g_conf & g_regime & g_liq
-                     & g_slip & g_time & g_imp & g_conflict)
+                     & g_slip & g_time & g_imp & g_conflict & g_window)
 
         # §11.2 fractional Kelly (risk-cap term skipped — no risk model)
         pw = df["prob_win"].clip(1e-6, 1 - 1e-6)
@@ -289,6 +308,8 @@ class FusionEngine:
         bd["blocked_is_impossible"] = int((~g_imp).sum())
         bd["fail_return_conflict"] = int((~g_conflict).sum())
         bd["fail_kelly_nonpositive"] = int((~kelly_ok).sum())
+        bd["fail_forecast_window"] = int((~g_window).sum())
+        bd["forecast_window_k"] = self.forecast_window_k
         bd["final_buy_yes"] = int((df["signal"] == "BUY_YES").sum())
         bd["final_no_trade"] = int(n - bd["final_buy_yes"])
         bd["min_net_edge"] = self.min_net_edge
