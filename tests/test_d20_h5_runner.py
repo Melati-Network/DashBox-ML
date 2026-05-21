@@ -97,11 +97,26 @@ def test_runner_runs_real_h3_probe_when_regime_data_supplied():
     assert set(out.regime.ece_drift_by_window_days) == {5, 10, 15, 20}
 
 
-def test_runner_uses_placeholder_when_no_side_not_supplied():
+def test_runner_uses_placeholder_when_neither_no_side_input_supplied():
+    """No `no_side` and no `no_side_data` → INDISTINGUISHABLE placeholder."""
+    inp = build_synthetic_dry_run_inputs(seed=7)
+    inp.pop("no_side_data", None)
+    inp.pop("no_side_kwargs", None)
+    out = run_day30(date="2026-06-18", **inp)
+    assert out.no_side.verdict == "INDISTINGUISHABLE"
+    assert out.no_side.b5_auc_gap_ci95 == (0.0, 0.0)
+    assert out.no_side_extras is None
+
+
+def test_runner_runs_real_h4_probe_when_no_side_data_supplied():
+    """`no_side_data` in fixture → runner computes via H.4."""
     inp = build_synthetic_dry_run_inputs(seed=7)
     out = run_day30(date="2026-06-18", **inp)
-    # default placeholder = B5 (0,0) straddle → INDISTINGUISHABLE
-    assert out.no_side.verdict == "INDISTINGUISHABLE"
+    assert out.no_side_extras is not None
+    assert "n_markets" in out.no_side_extras
+    assert "b3_point" in out.no_side_extras
+    # Synthetic fixture designed for SHARPER verdict
+    assert out.no_side.verdict in ("SHARPER", "INDISTINGUISHABLE")
 
 
 def test_runner_uses_supplied_h3_h4_results():

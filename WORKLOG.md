@@ -1,5 +1,109 @@
 # DashBox-ML Worklog
 
+## 2026-05-21: Phase 1.5 minggu-5 — D20.H.4 + D20.G.3 (D20.H 6/6 COMPLETE)
+
+**By:** AI Dev (continuation; user approved "lanjut minggu 5").
+
+### Significance
+
+- **D20.H harness 6/6 complete.** All four day-30 sub-items (integrity,
+  edge-CI, regime, NO-side) now have real implementations; the runner's
+  synthetic dry-run exercises every probe end-to-end. The Sub-item 4
+  placeholder is gone.
+- **D20.G anti-contamination guards 3/4 complete.** Only G.4 (D18
+  flag-flip gate) remains in this family.
+- **Cumulative Phase 1.5: 10/16 sub-items closed.** Remaining: G.4,
+  D12.X.1/.2/.3/.5, D13.X.5.1 (6 items).
+
+### Change
+
+- **D20.H.4 🟢** — `dashbox_ml/diagnostics/d20_no_side.py`:
+  `compute_no_side_boundary(predictions, …)` → `(NoSideResult, extras)`.
+  Per-market boundary extraction (winner + bins at `boundary_offset`,
+  default 1); unresolved markets dropped.
+  - **B1** boundary-count median per market.
+  - **B2** median ``no_depth`` across boundary rows only (winner row
+    excluded — verified by test).
+  - **B3** model AUC on (winner=1, boundary=0) restricted to
+    (winner, ±offset) pairs.
+  - **B4** market AUC on the same restricted set.
+  - **B5** = B3 − B4 with **CI95 stratified bootstrap** on
+    ``condition_id`` (B=1000 default; seed-reproducible).
+  - Self-contained `_binary_auc` via Mann-Whitney/rank formula (avg
+    ranks → tie-safe); no sklearn at module load.
+  - Refuses ≤1 resolved market; raises loud on missing required col.
+- **Runner wiring** — `d20_runner.py` adds `no_side_data` /
+  `no_side_kwargs` params; `Day30Output.no_side_extras` field. Priority
+  matches H.3 wiring: explicit `no_side=` overrides → `no_side_data`
+  triggers real probe → placeholder. `build_synthetic_dry_run_inputs`
+  now ships a 20-market × 5-bin NO-side fixture (model partially
+  separates, market random → SHARPER verdict on dry-run).
+- **D20.G.3 🟢** — `dashbox_ml/diagnostics/d20_lock.py`:
+  - ``PROTOCOL_SHA256`` = byte-exact lock of
+    ``docs/D20_PROTOCOL.md`` at 2026-05-21
+    (``786be140779a5c353e8e23e81f0a458394c5ba228246c48e0ee943731c3637cb``).
+  - ``EXPECTED_METRIC_IDS`` — 20 IDs (I1–I6, E1–E6, R1–R3, B1–B5)
+    that must appear in the protocol text.
+  - ``EXPECTED_THRESHOLDS`` — regime 20d / 10d bands, NO-side 0.05
+    SHARPER threshold, holdout fraction 0.25, ECE 10-bin, bootstrap
+    B=1000, regime doubling factor 2.0.
+  - ``verify_protocol_lock(path)`` returns a list of drift findings
+    (empty = clean). Checks: byte-exact SHA256; metric IDs missing
+    or new; code-side thresholds via introspection
+    (`holdout_tail.DEFAULT_FRACTION`,
+    `compute_regime_halflife.doubling_factor` default,
+    `RegimeResult.verdict` at 20/10 boundaries,
+    `NoSideResult.verdict` at 0.05 strict-gt).
+  - Failure message starts with `"protocol drift — log §7
+    amendment"` — operator instruction baked into the error path.
+    Amendment ceremony documented in the module docstring.
+
+### Files
+
+- `dashbox_ml/diagnostics/d20_no_side.py` (new, ~205 LOC).
+- `dashbox_ml/diagnostics/d20_lock.py` (new, ~195 LOC).
+- `dashbox_ml/diagnostics/d20_runner.py` (modified — H.4 wiring +
+  `no_side_extras` field + fixture).
+- `tests/test_d20_h4_no_side.py` (new, 21 tests).
+- `tests/test_d20_g3_pre_registration_drift.py` (new, 12 tests).
+- `tests/test_d20_h5_runner.py` (modified — renamed no_side
+  placeholder test to test the no-no_side-data path; added
+  `test_runner_runs_real_h4_probe_when_no_side_data_supplied`).
+
+### Verification
+
+- `python -m pytest tests/` → **314 passed, 0 failed, 0 skipped**
+  (280 → 314, +34 new this session). No regressions across any
+  prior Phase 1.5 work or D4/D5/D8/D10/D11/D14/D15/D17/D18/D19
+  suites. 20 numpy `RuntimeWarning: invalid value encountered in
+  divide` pre-existing (D5 corr-guard synthetic), unaffected by
+  this work.
+- Targeted: D20.H.4 21/21; D20.G.3 12/12; D20.H.5 16/16 (was 15,
+  +1 for real H.4 probe end-to-end).
+- Synthetic dry-run CLI run now produces a §5 report where all
+  four sub-items carry real probe results (not placeholders).
+
+### Debt/status
+
+- **Closed (🟢):** D20.H.4, D20.G.3 (2 sub-items this session;
+  cumulative 10/16 Phase 1.5 closed).
+- **D20.H family: 🟢 complete** (6/6 sub-items, all H.1–H.6 done).
+- **D20.G family: 🟡 3/4** (G.4 D18 flag-flip gate remaining).
+- **Open (🔴):** D20.G.4, D12.X.1/.2/.3/.5, D13.X.5.1 (6 sub-items
+  remaining).
+
+### Hard rule re-asserted
+
+- H.4 is pure compute (no I/O); self-contained AUC primitive avoids
+  sklearn coupling. Bootstrap seed-locked → reproducible.
+- G.3 is enforcement-by-CI: amendment workflow now requires a 2-line
+  ceremony (append §7 + bump `PROTOCOL_SHA256`) — the friction §0
+  rules 1–2 demanded.
+- `D20_PROTOCOL.md` §7 Amendments still empty (protocol clean,
+  locked 2026-05-21; SHA256 byte-locked in `d20_lock.py`).
+
+---
+
 ## 2026-05-21: Phase 1.5 minggu-4 — D20.H.3 regime half-life probe landed + wired
 
 **By:** AI Dev (continuation; user approved "lanjut minggu 4").

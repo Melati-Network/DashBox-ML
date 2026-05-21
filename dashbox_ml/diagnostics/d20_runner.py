@@ -33,6 +33,7 @@ import pandas as pd
 
 from dashbox_ml.diagnostics.d20_edge_ci import compute_edge_ci
 from dashbox_ml.diagnostics.d20_integrity import run_integrity_checks
+from dashbox_ml.diagnostics.d20_no_side import compute_no_side_boundary
 from dashbox_ml.diagnostics.d20_regime import (
     TrainFn,
     compute_regime_halflife,
@@ -87,6 +88,7 @@ class Day30Output:
     no_side: NoSideResult
     written_to: Optional[Path] = None      # set when run_day30(...) writes
     regime_extras: Optional[Dict] = None   # populated only when H.3 ran
+    no_side_extras: Optional[Dict] = None  # populated only when H.4 ran
 
 
 # --- main orchestration ----------------------------------------------
@@ -118,6 +120,10 @@ def run_day30(
     regime_data: Optional[pd.DataFrame] = None,
     regime_train_fn: Optional[TrainFn] = None,
     regime_kwargs: Optional[Dict] = None,
+    # H.4 inputs (when supplied, runner computes the real NO-side
+    # boundary probe; else `no_side` is used directly, else placeholder)
+    no_side_data: Optional[pd.DataFrame] = None,
+    no_side_kwargs: Optional[Dict] = None,
     # H.3 / H.4 pre-computed result paths (manual / placeholder fallback)
     regime: Optional[RegimeResult] = None,
     no_side: Optional[NoSideResult] = None,
@@ -207,8 +213,15 @@ def run_day30(
     else:
         regime_result = _placeholder_regime()
 
-    # --- H.4 no-side: pre-computed > placeholder (H.4 harness pending) -
-    no_side_result = no_side if no_side is not None else _placeholder_no_side()
+    # --- H.4 no-side: pre-computed > real probe > placeholder --------
+    no_side_extras_out: Optional[Dict] = None
+    if no_side is not None:
+        no_side_result = no_side
+    elif no_side_data is not None and len(no_side_data) > 0:
+        no_side_result, no_side_extras_out = compute_no_side_boundary(
+            no_side_data, **(no_side_kwargs or {}))
+    else:
+        no_side_result = _placeholder_no_side()
 
     # --- H.6 render ----------------------------------------------------
     body = render_d20_report(
@@ -234,6 +247,7 @@ def run_day30(
         edge_ci_extras=edge_extras, regime=regime_result,
         no_side=no_side_result, written_to=written_to,
         regime_extras=regime_extras_out,
+        no_side_extras=no_side_extras_out,
     )
 
 
@@ -340,6 +354,30 @@ def build_synthetic_dry_run_inputs(*, seed: int = 7) -> Dict:
                                 "outcome": y})
     regime_data = pd.DataFrame(regime_rows)
 
+    # H.4 NO-side fixture — 20 markets × 5 bins (winner ±2). Model
+    # partially separates (AUC ≈ 0.80) while market is essentially
+    # random (AUC ≈ 0.50) → SHARPER verdict on the synthetic fixture.
+    rng3 = np.random.default_rng(seed + 2)
+    no_side_rows = []
+    for m in range(20):
+        winner = int(rng3.integers(10, 21))
+        for off in (-2, -1, 0, 1, 2):
+            b = winner + off
+            is_winner = (off == 0)
+            mp = float(np.clip(
+                rng3.normal(0.65 if is_winner else 0.35, 0.18),
+                0.01, 0.99))
+            kp = float(np.clip(rng3.uniform(0.30, 0.70), 0.01, 0.99))
+            no_side_rows.append({
+                "condition_id": f"ns_m{m}",
+                "bin": b,
+                "winner_bin": winner,
+                "model_prob":  mp,
+                "market_prob": kp,
+                "no_depth": float(rng3.uniform(500, 1500)),
+            })
+    no_side_data = pd.DataFrame(no_side_rows)
+
     return dict(
         feature_lists=feature_lists,
         split_df=split_df,
@@ -351,4 +389,6 @@ def build_synthetic_dry_run_inputs(*, seed: int = 7) -> Dict:
         edge_ci_kwargs={"n_bootstrap": 100, "rng_seed": 42},
         regime_data=regime_data,
         regime_kwargs={"min_window_rows": 30},
+        no_side_data=no_side_data,
+        no_side_kwargs={"n_bootstrap": 100, "rng_seed": 42},
     )
