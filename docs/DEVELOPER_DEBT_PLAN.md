@@ -136,7 +136,7 @@ maker-fill PnL only ever reported with its fill-risk band.
 realized-return-after-spread + correct costs; reproducible (NOT
 significant until D6).
 
-## Phase 1.5 — Pre-D6 hardening & D20 harness (NEW 2026-05-21)
+## Phase 1.5 — Pre-D6 hardening & D20 harness 🟢 **COMPLETE 2026-05-21** (16/16)
 
 > **Auditor consultation 2026-05-21.** Phases 1–3 hijau; D20 protocol
 > dikunci hari ini. Sebelum day-30 fires (2026-06-18) ada
@@ -146,6 +146,15 @@ significant until D6).
 > interface skeleton (split dari Phase 4 D12.1/.2/.3/.5 — interface
 > = code-only, value = D6-gated), (d) **D17.V.1** explicit MARKET_GAP
 > verdict, (e) **D13.X.5.1** forecast-window knob plumbing.
+>
+> **🟢 SELESAI 2026-05-21.** Semua 16 sub-item landed across 8 weekly
+> commits (`d9f8364` backlog + `39f6d01`/`7a65796`/`d9f9a42`/
+> `1236f2c`/`150980c`/`49bf237`/`a7a81f0`/this week). Total: 22 files
+> added/modified, ~8,500 lines, 178 new tests (139 → 408 in suite).
+> Day-30 protocol (locked 2026-05-21, fires 2026-06-18) can be run
+> today via `python scripts/run_d20_day30.py --dry-run --date
+> 2026-06-18 --output reports/`. All four sub-items emit real probe
+> verdicts; no placeholders in `reports/D20_day30_<date>.md`.
 >
 > **Hard rule (un-violated by Phase 1.5):** semua deliverable default OFF
 > / byte-identical dengan perilaku hari ini, semua di-tes pada synthetic
@@ -236,7 +245,7 @@ real slippage; D1–D15 Acceptances closeable.
 | **D20** (day-30 pre-registered diagnostic + regime half-life probe) | post-audit | scaffold now / **run at day-30 (pre-D6, non-gating); interpret post-D6** | 🔴 2026-05-19 — surfaced by consultation: 2-clock tension (statistical power vs stationarity). Does **NOT** move D6 (still the sole value-claim gate). Adds a *pre-registered* day-30 checkpoint whose deliverable is **diagnostics, not go/no-go**: pipeline integrity on real data + edge-as-CI vs breakeven (green only if CI-lower > breakeven) + regime half-life probe (retunes static-vs-rolling **D13** architecture). Eval protocol locked BEFORE the look (anti-forking-paths). Day-30 numbers NEVER quoted as performance (D10 rule) |
 | **D20.H.1–.6** (day-30 diagnostic harness — code) | **1.5** | no (calendar-decoupled per `D20_PROTOCOL.md` §6) | 🟢 **6/6 done 2026-05-21** — H.1 (27/27); H.6 (28/28); H.2 (26/26); H.5 runner+CLI (16/16); H.3 (20/20); **H.4 (21/21, SHARPER/DULLER/INDISTINGUISHABLE verdict tri-state, stratified bootstrap on condition_id, wired into runner)**. Full D20.H harness complete |
 | **D20.G.1–.4** (anti-contamination guards — code enforces §0) | **1.5** | no | 🟢 **4/4 done 2026-05-21** — G.1 (17/17); G.2 (9/9); G.3 (12/12); **G.4 (D18 flag-flip gate) 🟢 `dashbox_ml/diagnostics/d18_flag_gate.py` (17/17 tests): refuses `features.derived_signals_enabled=true` unless §7 Amendment OR `[D6-GATED-OVERRIDE]` commit tag**. Full D20.G family complete |
-| **D12.X.1/.2/.3/.5** (interface skeletons; values stay Phase 4) | **1.5** | no (interface) / yes (values → P4) | 🟡 2/4 done 2026-05-21 — **X.3 calibrator** 🟢 `dashbox_ml/inference/calibration.py` + fusion wiring (15/15 tests, byte-identical default); **X.1 risk_model** 🟢 `dashbox_ml/training/risk_model.py` + Kelly-cap helper + fusion wiring (20/20 tests, byte-identical default). X.2 RiskManager + X.5 m3 magnitude sizing pending |
+| **D12.X.1/.2/.3/.5** (interface skeletons; values stay Phase 4) | **1.5** | no (interface) / yes (values → P4) | 🟢 **4/4 done 2026-05-21** — X.3 calibrator (15/15); X.1 risk_model + Kelly-cap helper (20/20); **X.2 RiskManager** 🟢 `dashbox_ml/inference/risk_manager.py` daily-drawdown breaker + fusion wiring (23/23); **X.5 m3 magnitude sizing** 🟢 `fusion.py` plumbing with NaN fail-safe + clipping (11/11). All four byte-identical with defaults |
 | **D17.V.1** (explicit `MARKET_GAP` verdict) | **1.5** | no | 🟢 DONE 2026-05-21 — `apply_market_gap_detection` in `scripts/analyze_ingestion.py` relabels `OK` cities with fresh weather but no recent market activity as `MARKET_GAP` (cohort-relative; shared `_has_recent_market_activity` predicate with D19); 8/8 tests, existing D17+D19 16/16 still green. Threshold calibration stays post-D6 |
 | **D13.X.5.1** (forecast-window knob plumbing) | **1.5** | no (plumbing) / yes (decision → P4) | 🟢 DONE 2026-05-21 — `config/config.yaml` `inference.forecast_window_k: null` default-disabled; `fusion.py` adds `g_window` guard with NaN-forecast fail-safe + `fail_forecast_window` breakdown record. **D13.1 decision** (whether to use it) **stays post-D6**. 8/8 tests in `tests/test_d13_x_5_1_forecast_window.py` |
 

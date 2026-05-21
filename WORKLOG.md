@@ -1,5 +1,131 @@
 # DashBox-ML Worklog
 
+## 2026-05-21: 🟢 PHASE 1.5 COMPLETE — D12.X.2 + D12.X.5 (minggu-8)
+
+**By:** AI Dev (continuation; user approved "gass lanjut minggu 8").
+
+### 🎯 Significance
+
+**Phase 1.5 of `DEVELOPER_DEBT_PLAN.md` is COMPLETE — 16/16 sub-items
+landed.** Eight weekly commits (`d9f8364` Phase 1.5 backlog →
+`39f6d01`/`7a65796`/`d9f9a42`/`1236f2c`/`150980c`/`49bf237`/`a7a81f0`/
+this one) closed every pre-D6 calendar-decoupled item: anti-
+contamination guards (D20.G 4/4), day-30 diagnostic harness
+(D20.H 6/6), interface skeletons (D12.X 4/4), and two single-debt
+items (D17.V.1, D13.X.5.1).
+
+The day-30 protocol can fire today via
+``python scripts/run_d20_day30.py --dry-run --date 2026-06-18
+--output reports/`` — all four §5 sub-items emit real probe verdicts;
+no placeholders in `reports/D20_day30_<date>.md`.
+
+Phase 1.5 totals: **22 files added/modified, ~8,500 lines, 178 new
+tests (139 → 408 in the suite)**. The only thing left between this
+state and the day-30 fire (2026-06-18) is calendar time + data
+accrual.
+
+### Change
+
+- **D12.X.2 🟢** — `dashbox_ml/inference/risk_manager.py`:
+  - Abstract `RiskManager.check_breaker(now) -> (allowed: bool,
+    reason: str)` contract.
+  - `PassThroughRiskManager` default — always allows (byte-identical
+    with today).
+  - `DrawdownBreakerRiskManager(daily_drawdown_limit=0.10,
+    bankroll_usd=1000.0)` — EEE §11.4 daily-drawdown breaker with
+    in-memory state. `ClosedTrade` / `OpenPosition` dataclasses;
+    `register_trade(id, opened_at, notional)` / `close_trade(id,
+    closed_at, pnl)` / `daily_pnl(date)` / `daily_drawdown_pct(date)`
+    state methods.
+  - Settled-only semantics: open positions do NOT contribute to
+    daily P&L (they are forward-looking). Auto-resets each UTC date
+    because the sum filter is by-date. Closing an unknown id is
+    accepted (open-ledger persistence is post-D6).
+  - `build_risk_manager(config)` factory; `risk_manager: null`
+    (default) → `PassThroughRiskManager`; `daily_drawdown` →
+    breaker; unknown → loud ValueError with D6 hint.
+  - Wired into `FusionEngine`: at the end of `fuse()`,
+    `risk_manager.check_breaker(now=UTC)` runs; tripped state forces
+    `tradeable = pd.Series(False, index=df.index)` → all `size_usd`
+    = 0. Breakdown records `risk_manager` + `risk_manager_breaker_
+    tripped`. Default config keeps today's behaviour exactly.
+- **D12.X.5 🟢** — `dashbox_ml/inference/fusion.py`:
+  - New `inference.m3_magnitude_weight` config (default `0.0`).
+  - When `weight > 0`: `m3_scale = 1 + weight ×
+    clip(|pred_m3|.fillna(0), 0, 1)` then `size_frac = (kelly ×
+    kelly_fraction × m3_scale).clip(lower=0, upper=cap)`. The
+    existing Kelly-cap (D12.X.1) still binds.
+  - NaN `pred_m3` ⇒ scale = 1.0 (fail-safe — never inflates sizing on
+    missing prediction).
+  - Magnitude clipped at 1.0 to prevent runaway sizing on outlier m3.
+  - Negative weight rejected on construction.
+  - Breakdown records `m3_magnitude_weight`. Default `0.0` yields
+    `m3_scale = 1.0` (byte-identical with today; m3 stays sign-veto
+    via `g_conflict`).
+
+### Files
+
+- `dashbox_ml/inference/risk_manager.py` (new, ~175 LOC).
+- `dashbox_ml/inference/fusion.py` (modified — RiskManager wiring,
+  m3 magnitude scaling, breakdown records).
+- `config/config.yaml` (modified — `risk_manager: null`,
+  `risk_manager_params: {}`, `m3_magnitude_weight: 0.0`).
+- `tests/test_d12_x_2_risk_manager.py` (new, 23 tests).
+- `tests/test_d12_x_5_m3_magnitude.py` (new, 11 tests).
+- `docs/DEVELOPER_DEBT.md` (D12.X.2 + D12.X.5 rows → 🟢; D12.X
+  header → 🟢 4/4).
+- `docs/DEVELOPER_DEBT_PLAN.md` (D12.X row → 🟢 4/4; Phase 1.5
+  section header → 🟢 COMPLETE 16/16; narrative updated with
+  cumulative file/LOC/test counts and runner-fire instructions).
+
+### Verification
+
+- `python -m pytest tests/` → **408 passed, 0 failed, 0 skipped**
+  (374 → 408, +34 new this session). No regressions; all
+  pre-existing fusion / backtest / inference tests stay green
+  under default `risk_manager: null` + `m3_magnitude_weight: 0.0`
+  configurations.
+- Targeted: D12.X.2 23/23, D12.X.5 11/11.
+
+### Debt/status
+
+- **Closed (🟢):** D12.X.2, D12.X.5 (2 sub-items this session;
+  **cumulative 16/16 = Phase 1.5 COMPLETE**).
+- **D20.H 🟢 6/6, D20.G 🟢 4/4, D12.X 🟢 4/4, D17.V.1 ✅,
+  D13.X.5.1 ✅** — entire Phase 1.5 closed.
+- **Open (🔴):** none in Phase 1.5. Remaining work outside Phase
+  1.5: D6 (calendar — wait), D11 follow-ups (Phase 4 calibration),
+  D12.1/.2/.3/.5 *values* (Phase 4 — swap in fitted models), D13.1/
+  .2/.3 *decisions* (Phase 4 — post-D6 strategy calls).
+
+### What's next
+
+- **Until day-30 fire (2026-06-18):** continue collecting data;
+  no engineering required. The day-30 protocol is ready to run.
+- **Day-30 (2026-06-18):** operator runs
+  ``python scripts/run_d20_day30.py --date 2026-06-18 --output
+  reports/``. Output is DIAGNOSTIC ONLY — never quoted as
+  performance (D10 stamp + forbidden-phrases filter enforce this).
+- **D6 (~2026-08-03):** calendar gate — only then can value claims
+  be made. Phase 4 swaps in fitted implementations for the
+  Phase 1.5 interface skeletons (D12.X.1/.2/.3/.5 → calibrated
+  classifier, trained max_dd model, real execution-layer
+  RiskManager, m3 magnitude weight set from data).
+
+### Hard rule re-asserted
+
+- All Phase 1.5 work is byte-identical with the pre-Phase 1.5 code
+  path under default config — proven by `pd.testing.assert_series_
+  equal` in test suites. Phase 4 = swap implementations, not
+  rebuild APIs.
+- `D20_PROTOCOL.md` §7 Amendments still empty; SHA256 byte-locked
+  in `d20_lock.py`. The protocol is fully clean.
+- No number from any Phase 1.5 module is performance; the H.6
+  forbidden-phrases filter + DIAGNOSTIC ONLY stamp enforce this
+  structurally.
+
+---
+
 ## 2026-05-21: Phase 1.5 minggu-7 — D12.X.3 + D12.X.1 (interface skeletons begin)
 
 **By:** AI Dev (continuation; user approved "lanjut minggu 7").

@@ -21,6 +21,7 @@ SKIPPED here (documented in DEVELOPER_DEBT.md), never faked from labels.
 """
 
 import logging
+from datetime import datetime, timezone
 from typing import Dict, Optional
 
 import numpy as np
@@ -28,6 +29,10 @@ import pandas as pd
 from scipy.stats import norm
 
 from dashbox_ml.inference.calibration import Calibrator, build_calibrator
+from dashbox_ml.inference.risk_manager import (
+    RiskManager,
+    build_risk_manager,
+)
 from dashbox_ml.training.risk_model import (
     RiskModel,
     build_risk_model,
@@ -134,6 +139,22 @@ class FusionEngine:
         # falling back to ``kelly_cap`` on NaN / non-positive
         # predictions so pathological output cannot inflate sizing.
         self.risk_model: Optional[RiskModel] = build_risk_model(inf)
+        # D12.X.2 — portfolio-level circuit breaker. Default
+        # `PassThroughRiskManager` ⇒ always allows (byte-identical
+        # with today). When `daily_drawdown` is configured the
+        # caller's trading loop must call `register_trade` /
+        # `close_trade` so the breaker has real P&L to evaluate.
+        self.risk_manager: RiskManager = build_risk_manager(inf)
+        # D12.X.5 — m3 magnitude sizing plumbing. Default 0.0 = today
+        # (m3 stays a sign-veto via g_conflict only). When > 0 the
+        # fractional Kelly is scaled by (1 + weight × |pred_m3|),
+        # capped via the existing Kelly-cap path.
+        self.m3_magnitude_weight = float(
+            inf.get("m3_magnitude_weight", 0.0))
+        if self.m3_magnitude_weight < 0.0:
+            raise ValueError(
+                f"m3_magnitude_weight must be ≥ 0, got "
+                f"{self.m3_magnitude_weight!r}")
         self._last_breakdown: Dict = {}
 
     # ---- helpers ---------------------------------------------------- #
@@ -269,13 +290,22 @@ class FusionEngine:
         pw = df["prob_win"].clip(1e-6, 1 - 1e-6)
         b = (df["net_edge"] / (1 - pw)).replace([np.inf, -np.inf], np.nan)
         kelly = (pw * b - (1 - pw)) / b
+        # D12.X.5 — optional m3 magnitude scaling (default 0.0 = no
+        # effect → byte-identical with today). NaN m3 ⇒ scale = 1.0
+        # (fail-safe), so a missing prediction never inflates sizing.
+        if self.m3_magnitude_weight > 0.0:
+            m3_abs = pd.to_numeric(pred_ret, errors="coerce").abs()
+            m3_scale = (1.0 + self.m3_magnitude_weight
+                        * m3_abs.fillna(0.0).clip(lower=0.0, upper=1.0))
+        else:
+            m3_scale = pd.Series(1.0, index=df.index)
+        scaled_kelly_fraction = (kelly * self.kelly_fraction * m3_scale)
         if self.risk_model is not None:
             max_dd = self.risk_model.predict_max_dd(df)
             cap = kelly_cap_from_max_dd(max_dd, default_cap=self.kelly_cap)
-            size_frac = (kelly * self.kelly_fraction).clip(lower=0.0,
-                                                           upper=cap)
+            size_frac = scaled_kelly_fraction.clip(lower=0.0, upper=cap)
         else:
-            size_frac = (kelly * self.kelly_fraction).clip(
+            size_frac = scaled_kelly_fraction.clip(
                 lower=0.0, upper=self.kelly_cap)
         kelly_ok = kelly > 0                                          # §11.2 kelly<=0 → no trade
         tradeable = tradeable & kelly_ok
@@ -306,6 +336,19 @@ class FusionEngine:
                 tradeable = pd.Series(False, index=df.index)
         bd["market_corr_suppressed"] = bool(
             _hot and self.suppress_on_market_corr)
+
+        # D12.X.2 — portfolio-level breaker check (default
+        # PassThroughRiskManager ⇒ always allows). When tripped, all
+        # decisions this batch become NO_TRADE — EEE §11.4 semantics.
+        now = datetime.now(tz=timezone.utc)
+        breaker_allowed, breaker_reason = self.risk_manager.check_breaker(now)
+        if not breaker_allowed:
+            logger.warning(
+                "D12.X.2: risk_manager breaker tripped — forcing all "
+                "decisions NO_TRADE. Reason: %s", breaker_reason)
+            tradeable = pd.Series(False, index=df.index)
+        bd["risk_manager"] = self.risk_manager.name
+        bd["risk_manager_breaker_tripped"] = bool(not breaker_allowed)
 
         df["size_usd"] = np.where(tradeable,
                                   size_frac * self.bankroll_usd, 0.0)
@@ -341,6 +384,7 @@ class FusionEngine:
         bd["calibrator"] = self.calibrator.name
         bd["risk_model"] = (self.risk_model.name if self.risk_model
                             is not None else None)
+        bd["m3_magnitude_weight"] = self.m3_magnitude_weight
         bd["final_buy_yes"] = int((df["signal"] == "BUY_YES").sum())
         bd["final_no_trade"] = int(n - bd["final_buy_yes"])
         bd["min_net_edge"] = self.min_net_edge

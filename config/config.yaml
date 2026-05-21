@@ -358,6 +358,25 @@ inference:
   risk_model: null
   risk_model_params: {}
 
+  # --- D12.X.2 RiskManager (Phase 1.5 plumbing) ---
+  # Portfolio-level circuit breaker. Default `null` ⇒
+  # PassThroughRiskManager (always allows; byte-identical with today).
+  # Set `daily_drawdown` with params {daily_drawdown_limit, bankroll_usd}
+  # to enable the EEE §11.4 breaker. Real execution-loop wire-up +
+  # state persistence are post-D6 (D12.2 acceptance). Cross-ref:
+  # `DEVELOPER_DEBT.md` D12.X.2 + D12.2.
+  risk_manager: null
+  risk_manager_params: {}
+
+  # --- D12.X.5 m3 magnitude sizing (Phase 1.5 plumbing) ---
+  # Multiplier on the fractional Kelly stake based on m3 predicted
+  # return magnitude: stake *= (1 + weight × |pred_m3|), clipped at
+  # the existing Kelly cap. Default `0.0` ⇒ scale = 1.0 ⇒
+  # byte-identical with today (m3 stays a sign-veto only, via
+  # g_conflict). The DECISION whether to use this knob is post-D6
+  # (D12.5). Cross-ref: `DEVELOPER_DEBT.md` D12.X.5 + D12.5.
+  m3_magnitude_weight: 0.0
+
   # D5: inference-side circularity guard. corr(model_prob, market_prob)
   # is computed + recorded (signal_breakdown.json) on every decision run;
   # |corr| >= market_corr_warn → loud warning. suppress_on_market_corr
