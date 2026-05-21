@@ -1206,16 +1206,16 @@ The §6 "calendar-decoupled work" of `D20_PROTOCOL.md` and the §0
 anti-contamination rules are broken into concrete, tracked sub-items
 below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 
-#### D20.H — Day-30 diagnostic harness (calendar-decoupled) 🔴
+#### D20.H — Day-30 diagnostic harness (calendar-decoupled) 🟡 (2/6 — H.1+H.6 landed 2026-05-21)
 
 | Sub-item | Deliverable | Spec | Est. |
 |---|---|---|---|
-| **D20.H.1** Integrity (I1–I6) | `dashbox_ml/diagnostics/d20_integrity.py` + `tests/test_d20_integrity.py` — Boolean asserts: `feature_policy.assert_no_banned()`, `group_split` OVERLAP=0 lintas WF + holdout-tail, `merge_asof` D11 ↔ D15 ↔ aligned 1:1, GATE (D17/D19) behaviour pada market-gap real, `model_guard.check_registry_health`, `is_dead_quote` respected oleh tiap `mid_price` path. | §1 | M (2–3d) |
+| **D20.H.1** 🟢 Integrity (I1–I6) | **DONE 2026-05-21** — `dashbox_ml/diagnostics/d20_integrity.py`: per-ID checks `check_i1_feature_policy`, `check_i2_group_split` (folds + holdout + train/test), `check_i3_merge_asof_one_to_one`, `check_i4_gate_behaviour` (drives live D17/D19/D17.V.1 pipeline on synthetic results), `check_i5_registry_health` (wraps D8 + `_snapshots/` presence), `check_i6_dead_quote_respected` (pattern: bid≤0.005 & ask≥0.995, OR placeholder mid + extreme spread). Orchestrator `run_integrity_checks(...)` returns `IntegrityResult` ready for D20.H.6 renderer. **27/27 tests** in `tests/test_d20_h1_integrity.py` (round-trip H.1 → H.6 verified). | §1 | M (2–3d) → **DONE** |
 | **D20.H.2** Edge-as-CI reporter (E1–E6) | `dashbox_ml/diagnostics/d20_edge_ci.py` + tests — Brier(model), Brier(market), skill score **CI95 bootstrap** stratified `(city,target_date)` B=1000, ECE 10-bin, hit-rate-above-breakeven CI, breakeven line dari `utils/cost_model.py`. | §2 | M (2–3d) |
 | **D20.H.3** Regime half-life probe (R1–R3) | `dashbox_ml/diagnostics/d20_regime.py` + tests — rolling-window train→predict `ECE_drift(w)` untuk w ∈ {5,10,15,20}d, `feature_corr(w)` Spearman top-10 importance, `t*` halflife = smallest w dimana ECE_drift ≥ 2× baseline. Synthetic concept-drift test. | §3 | M–L (3–5d) |
 | **D20.H.4** NO-side boundary probe (B1–B5) | `dashbox_ml/diagnostics/d20_no_side.py` + tests — boundary count median per market, NO depth distribution at cheapest ask, `model_AUC` vs `market_AUC` pada `(winner, ±1)` pairs, gap CI95. | §4 + `EDGE_INVESTIGATION.md` §3.3–§3.4 | M (2–3d) |
 | **D20.H.5** Day-30 runner | `scripts/run_d20_day30.py` — orchestrasi 4 harness → `reports/D20_day30_<YYYY-MM-DD>.md` format §5. Synthetic dry-run end-to-end test. | §5 | S (1d) |
-| **D20.H.6** Report renderer | `dashbox_ml/diagnostics/d20_report.py` + template — strict format §5, *forbidden phrases* filter (no "promising", no executive summary, no ekstrapolasi); wajib stempel `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)`. | §5 + §0 rule 4 | S–M (1–2d) |
+| **D20.H.6** 🟢 Report renderer | **DONE 2026-05-21** — `dashbox_ml/diagnostics/d20_report.py`: pure renderer (no I/O), dataclasses `IntegrityResult` / `EdgeCIResult` / `RegimeResult` / `NoSideResult` with verdict properties derived from evidence (CI-tri-state for E/B, 20d/10d thresholds for R, INTEGRITY_OK on all-pass for I). Mandatory `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)` stamp in H1; forbidden-phrases filter (`promising`, `executive summary`, `ekstrapolasi`, …) raises `ReportContaminationError` on the assembled body — including operator-supplied detail strings. **28/28 tests** in `tests/test_d20_h6_report_renderer.py`. | §5 + §0 rule 4 | S–M (1–2d) → **DONE** |
 
 #### D20.G — Anti-contamination guards (kode menegakkan §0) 🟡 (2/4 — G.1+G.2 landed 2026-05-21)
 

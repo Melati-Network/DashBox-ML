@@ -1,5 +1,106 @@
 # DashBox-ML Worklog
 
+## 2026-05-21: Phase 1.5 minggu-2 — D20.H.6 + D20.H.1 landed (harness foundation)
+
+**By:** AI Dev (continuation of week-1; user approved "push dulu, lanjut minggu 2").
+
+### Change
+
+- **D20.H.6 🟢** — `dashbox_ml/diagnostics/d20_report.py`: pure (no
+  I/O) renderer for the locked `D20_PROTOCOL.md` §5 format. Frozen
+  dataclasses `IntegrityResult`, `EdgeCIResult`, `RegimeResult`,
+  `NoSideResult` with **verdict properties derived from evidence** so
+  the rendered verdict cannot contradict its inputs:
+  - I → INTEGRITY_OK iff all 6 I-flags pass.
+  - E → GREEN iff CI-lower > 0 AND hit-rate-CI-lower > breakeven; RED
+    iff CI-upper < 0; YELLOW otherwise.
+  - R → STABLE (t* ≥ 20 or `None`), MODERATE (10 ≤ t* < 20), RAPID
+    (< 10). Plus D13 implication line per verdict.
+  - B → SHARPER (B5-lower > 0.05), DULLER (B5-upper < 0),
+    INDISTINGUISHABLE otherwise.
+  Mandatory `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)` stamp in H1 +
+  body. `_check_forbidden()` runs on the assembled body — including
+  operator-supplied detail strings — and raises
+  `ReportContaminationError` on any of `promising`, `executive
+  summary`, `ringkasan eksekutif`, `extrapolate`, `extrapolation`,
+  `ekstrapolasi`, `looks great`, `performance verified`, `we are
+  profitable` (case-insensitive substring). Inverted-CI inputs raise
+  `ValueError` on construction.
+- **D20.H.1 🟢** — `dashbox_ml/diagnostics/d20_integrity.py`: six
+  per-ID Boolean checks + orchestrator that packages results into the
+  H.6 dataclass:
+  - `check_i1_feature_policy(feature_lists, price_exogenous_models=…)`
+    — wraps `assert_no_banned` for every model.
+  - `check_i2_group_split(df, group_cols, holdout_ids, holdout_col,
+    n_folds, fold_col)` — folds disjoint + holdout untouched +
+    train/test disjoint (each layer optional based on what columns
+    are present in `df`).
+  - `check_i3_merge_asof_one_to_one(aligned, orderbook, clean_markets,
+    key_cols)` — duplicates in either side or orphans in either
+    direction fail; optional sides recorded as `skipped`.
+  - `check_i4_gate_behaviour(results, expected_verdicts, lag_h)` —
+    drives the LIVE D17 recency → D19 conjunction → D17.V.1 detection
+    pipeline on caller-synthesised `analyze_ingestion`-shaped results
+    and verifies the final per-city verdict. Uses `importlib` to load
+    `scripts/analyze_ingestion.py` without needing `sys.path` setup
+    in callers.
+  - `check_i5_registry_health(registry_path, models_dir,
+    data_ref_path, require_snapshot)` — wraps `model_guard.
+    check_registry_health` + optional `_snapshots/` presence check.
+  - `check_i6_dead_quote_respected(df, mid_col, dead_col, bid_col,
+    ask_col, placeholder_mid, placeholder_tol)` — fail if any row
+    matches the D15 dead-quote pattern (bid≤0.005 & ask≥0.995) but
+    `is_dead_quote==False`, or has the placeholder mid (≈0.50) + an
+    extreme spread but is unflagged. Frame without `mid_col` is a
+    no-op; frame with `mid_col` but no `dead_col` fails loud.
+  - `run_integrity_checks(**inputs)` — each `None` input yields
+    `(False, "input not provided")` so a partial day-30 invocation
+    fails the verdict loud rather than silently flattering.
+
+### Files
+
+- `dashbox_ml/diagnostics/d20_report.py` (new, ~210 LOC).
+- `dashbox_ml/diagnostics/d20_integrity.py` (new, ~340 LOC).
+- `tests/test_d20_h6_report_renderer.py` (new, 28 tests).
+- `tests/test_d20_h1_integrity.py` (new, 27 tests; covers each I-check
+  + orchestrator + round-trip through the renderer).
+
+### Verification
+
+- `python -m pytest tests/` — **219 passed, 0 failed, 0 skipped**
+  (164 → 219, +55 new tests from this session). No regressions in
+  prior Phase 1.5 week-1 work or D4/D5/D8/D10/D11/D14/D15/D17/D18/
+  D19 suites. 20 numpy `RuntimeWarning: invalid value encountered
+  in divide` warnings are pre-existing (D5 corr-guard synthetic
+  fixture), not from this work.
+- Targeted: D20.H.1 27/27, D20.H.6 28/28; round-trip
+  `IntegrityResult` → `render_d20_report` produces a valid §5 body
+  that survives the forbidden-phrases filter.
+
+### Debt/status
+
+- **Closed (🟢):** D20.H.1, D20.H.6 (2 sub-items this session;
+  cumulative 5/16 Phase 1.5 closed).
+- **Open (🔴):** D20.H.2 (edge-CI), D20.H.3 (regime half-life),
+  D20.H.4 (NO-side boundary), D20.H.5 (day-30 runner), D20.G.3
+  (pre-registration drift detector), D20.G.4 (D18 flag-flip gate),
+  D12.X.1/.2/.3/.5, D13.X.5.1 (11 sub-items remaining).
+- **Critical-path Phase 1.5 progress:** D20.G.1 ✅ + D20.H.1 ✅ +
+  D20.H.5 ⏳. **Once D20.H.5 lands, the minimum day-30 runner can
+  fire** (H.1 verdict + H.6 renderer + runner = valid INTEGRITY-only
+  deliverable).
+
+### Hard rule re-asserted
+
+D20.H.1 and D20.H.6 are pure (no I/O, no real-data dependency); both
+exercised only on synthetic / time-rescaled fixtures. The forbidden-
+phrases filter is the structural safeguard that even when H.5 wires
+the runner to real data post-protocol-fire, the output will never
+contain promotional language (D10 standing rule). `D20_PROTOCOL.md`
+§7 Amendments still empty (protocol clean, locked 2026-05-21).
+
+---
+
 ## 2026-05-21: Phase 1.5 minggu-1 — D17.V.1, D20.G.1, D20.G.2 landed
 
 **By:** AI Dev (continuation of the Phase 1.5 backlog entry below;
