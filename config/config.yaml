@@ -316,6 +316,21 @@ inference:
   # reinterpreted as a RETURN, per §11.1 note) so the return-space gate
   # can RUN — it is NOT validated; do not quote it as a calibrated bar.
   min_net_return: 0.12        # D13.5 gate (PLACEHOLDER — NOT calibrated)
+  # --- D20.G.2 placeholder-threshold tripwire (Phase 1.5) ---
+  # Explicit calibration flag. Default `false` = today's state (the value
+  # above is the D14 #5 PLACEHOLDER). FusionEngine emits a one-time loud
+  # WARN on construction so the state is impossible to miss, and records
+  # `min_net_return_calibrated` + a `placeholder_warning` field in the
+  # signal_breakdown for every run. Flip to `true` ONLY after the D6 /
+  # Phase 4 calibration lands (and pin the new value to evidence).
+  #
+  # `strict_thresholds: true` makes FusionEngine REFUSE to run while the
+  # threshold is still the placeholder (raises PlaceholderThresholdError).
+  # Use on the live-trade path post-D6; leave `false` for DIAGNOSTIC and
+  # research runs that knowingly use the placeholder. Cross-ref:
+  # `DEVELOPER_DEBT.md` D20.G.2, `D20_PROTOCOL.md` §0 rule 1.
+  min_net_return_calibrated: false
+  strict_thresholds: false
 
   # D5: inference-side circularity guard. corr(model_prob, market_prob)
   # is computed + recorded (signal_breakdown.json) on every decision run;

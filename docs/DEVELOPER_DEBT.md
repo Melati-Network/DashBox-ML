@@ -929,10 +929,19 @@ market windows; cross-ref **D6**.
 - ✅ chicago reclassified benign; orphan doc relocated (M5).
 - ⏳ **Explicit `MARKET_GAP` verdict + fine lag-threshold calibration**
   — split into two layers (auditor 2026-05-21):
-  - **D17.V.1 (code-only, Phase 1.5) 🔴** — surface `MARKET_GAP` as a
-    first-class verdict in `analyze_ingestion.py` per-city breakdown +
-    GATE footer (today handled internally by D19 conjunction guard but
-    not labelled). Deterministic test. Est: S (0.5d).
+  - **D17.V.1 (code-only, Phase 1.5) 🟢 (2026-05-21)** — surface
+    `MARKET_GAP` as a first-class verdict in `analyze_ingestion.py`.
+    **Implemented** new `apply_market_gap_detection(results, lag_h=6.0)`
+    that runs **after** D19 conjunction guard in `main()` and relabels
+    `status=="OK"` cities with **fresh weather but no recent market
+    activity** (cohort-relative tick lag, shared `_has_recent_market_
+    activity` predicate). Cities that never traded (`tick_max is None`)
+    stay `NO_TICKS`; CORRUPT/OPEN_ERROR/STALE_COLLECTOR/JOIN_FAIL/
+    PRICE_WARN/THIN untouched. **8/8 tests** in
+    `tests/test_d17_v1_market_gap_verdict.py` (incl. end-to-end with
+    `apply_recency_stale` → `apply_market_gap_guard` →
+    `apply_market_gap_detection` pipeline order). Existing 16 D17+D19
+    tests still green. `lag_h` calibration tetap post-D6.
   - **Fine `lag_h` threshold** — stays post-D6 (6 h wide bound + D19
     operator caveat covers the interim).
 - ⏳ **Maintainer action:** restart the `lagos` collector on the VPS
@@ -1208,12 +1217,12 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 | **D20.H.5** Day-30 runner | `scripts/run_d20_day30.py` — orchestrasi 4 harness → `reports/D20_day30_<YYYY-MM-DD>.md` format §5. Synthetic dry-run end-to-end test. | §5 | S (1d) |
 | **D20.H.6** Report renderer | `dashbox_ml/diagnostics/d20_report.py` + template — strict format §5, *forbidden phrases* filter (no "promising", no executive summary, no ekstrapolasi); wajib stempel `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)`. | §5 + §0 rule 4 | S–M (1–2d) |
 
-#### D20.G — Anti-contamination guards (kode menegakkan §0) 🔴
+#### D20.G — Anti-contamination guards (kode menegakkan §0) 🟡 (2/4 — G.1+G.2 landed 2026-05-21)
 
 | Sub-item | Deliverable | Spec | Est. |
 |---|---|---|---|
-| **D20.G.1** Holdout-tail isolation enforcer | `dashbox_ml/diagnostics/holdout_tail.py` + tes. 25 % market terakhir (urut `resolved_at`) = *forbidden set*; `assert_no_holdout_touched(...)` dipanggil di entry-point training/inference/backtest kecuali explicit `unlock_holdout=True` + loud warn. | §0 rule 5 | S–M (1–2d) |
-| **D20.G.2** Placeholder-threshold tripwire | `fusion.py`/`run_inference.py`: kalau `inference.min_net_return` = sentinel-placeholder, refuse atau `[WARN] DIAGNOSTIC ONLY` di output. Mencegah angka placeholder bocor jadi P&L "real". | **D14** #5, §0 rule 1 | S (0.5d) |
+| **D20.G.1** 🟢 Holdout-tail isolation enforcer | **DONE 2026-05-21** — `dashbox_ml/diagnostics/holdout_tail.py`: `get_holdout_tail(resolutions, fraction=0.25, time_col="terminal_at", market_id_col="condition_id")` + `assert_no_holdout_touched(df, holdout_ids, unlock_holdout=False, context="")` + `HoldoutContamination` (subclass `AssertionError`). Unresolved markets excluded, ties broken deterministically, missing market-id col fails loud even with `unlock_holdout`. **17/17 tests** in `tests/test_d20_g1_holdout_tail.py`. Wire-up at training/inference/backtest entry points is per-consumer decision (gate is opt-in by passing the holdout set). | §0 rule 5 | S–M (1–2d) → **DONE** |
+| **D20.G.2** 🟢 Placeholder-threshold tripwire | **DONE 2026-05-21** — `dashbox_ml/inference/fusion.py`: new `PlaceholderThresholdError`, `min_net_return_calibrated` (default `False` = today's state) + `strict_thresholds` (default `False`) config. Default = one-time loud WARN on `__init__` + `placeholder_warning` field + `min_net_return_calibrated` in signal_breakdown. `strict_thresholds: true` AND uncalibrated → `fuse()` refuses with `PlaceholderThresholdError`. `config/config.yaml` documented. Behaviour byte-identical with both defaults. **9/9 tests** in `tests/test_d20_g2_placeholder_tripwire.py`. | **D14** #5, §0 rule 1 | S (0.5d) → **DONE** |
 | **D20.G.3** Pre-registration drift detector | Test yang membaca `D20_PROTOCOL.md` hash + verifikasi ID metrik (I*/E*/R*/B*) + threshold value match implementasi di `d20_*.py`. Mismatch = fail CI dengan pesan "protocol drift — log §7 amendment". | §0 rule 2, §7 | S–M (1–2d) |
 | **D20.G.4** D18 flag-flip gate | Test/script yang assert: `features.derived_signals_enabled=true` butuh amendment entry di `D20_PROTOCOL.md` §7 atau commit-message tag `[D6-GATED-OVERRIDE]`. Mencegah unintentional flip. | **D18** acceptance | S (0.5d) |
 

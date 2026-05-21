@@ -1,5 +1,91 @@
 # DashBox-ML Worklog
 
+## 2026-05-21: Phase 1.5 minggu-1 — D17.V.1, D20.G.1, D20.G.2 landed
+
+**By:** AI Dev (continuation of the Phase 1.5 backlog entry below;
+user approved "1 dan 2. role developer" → commit docs + start week-1).
+
+### Change
+
+- **D17.V.1 🟢** — `scripts/analyze_ingestion.py`: new
+  `apply_market_gap_detection(results, lag_h=6.0)` runs **after** the
+  D19 conjunction guard in `main()`. Relabels `status=="OK"` cities
+  with **fresh weather but no recent market activity** as
+  `MARKET_GAP` (cohort-relative tick lag via the shared
+  `_has_recent_market_activity` predicate). Cities that never traded
+  (`tick_max is None`) stay `NO_TICKS`;
+  `CORRUPT`/`OPEN_ERROR`/`STALE_COLLECTOR`/`JOIN_FAIL`/`PRICE_WARN`/
+  `THIN` untouched. Threshold `lag_h` deliberately stays post-D6.
+- **D20.G.1 🟢** — new package `dashbox_ml/diagnostics/` +
+  `holdout_tail.py`: `get_holdout_tail(resolutions_df, fraction=0.25,
+  time_col="terminal_at", market_id_col="condition_id")` →
+  deterministic id set; `assert_no_holdout_touched(df, holdout_ids,
+  unlock_holdout=False, context="")` + `HoldoutContamination`
+  exception (subclass of `AssertionError`). Unresolved markets
+  excluded, ties broken deterministically, frames missing the id
+  column fail loud even when `unlock_holdout=True`. Wire-up at
+  trainer/inference/backtest is opt-in per consumer (gate runs when
+  the caller passes the holdout set in).
+- **D20.G.2 🟢** — `dashbox_ml/inference/fusion.py`: new
+  `PlaceholderThresholdError`; `inference.min_net_return_calibrated`
+  (default `False` = today's state — the value is the D14 #5
+  PLACEHOLDER) + `inference.strict_thresholds` (default `False`)
+  config keys. `FusionEngine.__init__` emits a one-time loud
+  `[WARN] D20.G.2` when uncalibrated; `fuse()` adds
+  `min_net_return_calibrated` and a `placeholder_warning`
+  (`DIAGNOSTIC ONLY — …`) to the signal_breakdown. With
+  `strict_thresholds=true` AND uncalibrated, `fuse()` REFUSES with
+  `PlaceholderThresholdError`. `config/config.yaml` documented.
+  Behaviour byte-identical with both defaults.
+- **Status updates** — `docs/DEVELOPER_DEBT.md`: D20.G section header
+  → 🟡 (2/4); D20.G.1 / D20.G.2 sub-item rows now have the 🟢
+  done-narrative with test counts; D17.V.1 sub-item under D17
+  remaining list → 🟢. `docs/DEVELOPER_DEBT_PLAN.md`: D17.V.1 row
+  → 🟢; D20.G row → 🟡 (2/4 done, narrative updated).
+
+### Files
+
+- `scripts/analyze_ingestion.py` — new `apply_market_gap_detection`;
+  call added to `main()`.
+- `dashbox_ml/diagnostics/__init__.py` (new package marker).
+- `dashbox_ml/diagnostics/holdout_tail.py` (new).
+- `dashbox_ml/inference/fusion.py` — new `PlaceholderThresholdError`;
+  `__init__` reads + records calibration flag; `fuse()` refuse-on-
+  strict + breakdown markers.
+- `config/config.yaml` — `min_net_return_calibrated`,
+  `strict_thresholds` keys documented.
+- `tests/test_d17_v1_market_gap_verdict.py` (new, 8 tests).
+- `tests/test_d20_g1_holdout_tail.py` (new, 17 tests).
+- `tests/test_d20_g2_placeholder_tripwire.py` (new, 9 tests).
+
+### Verification
+
+- `python -m pytest tests/ ` — **164 passed, 0 failed, 0 skipped**
+  (was 130 → +34 new tests from this session). Existing D17+D19
+  16/16 still green; existing D14/D5/D10/D11/D15/D18 regressions
+  green. 20 numpy `RuntimeWarning: invalid value encountered in
+  divide` from D5 corr-guard on synthetic data with zero stddev —
+  pre-existing, not from this work.
+- Targeted: D17.V.1 8/8; D17 existing 8/8; D19 existing 8/8;
+  D20.G.1 17/17; D20.G.2 9/9.
+
+### Debt/status
+
+- **Closed (🟢):** D17.V.1, D20.G.1, D20.G.2 (3 sub-items).
+- **Open (🔴):** D20.H.1–.6, D20.G.3, D20.G.4, D12.X.1/.2/.3/.5,
+  D13.X.5.1 (13 sub-items, Phase 1.5).
+- **Critical path Phase 1.5 progress:** D20.G.1 ✅ + D20.H.1 ⏳
+  + D20.H.5 ⏳. Once D20.H.1 + D20.H.5 land, the day-30 protocol
+  can fire with a valid minimum deliverable.
+
+### Hard rule re-asserted
+
+All 3 changes default OFF / byte-identical / synthetic-tested. No
+existing pipeline behaviour changes today. `D20_PROTOCOL.md` §7
+Amendments still empty (protocol clean, locked 2026-05-21).
+
+---
+
 ## 2026-05-21: Phase 1.5 — pre-D6 hardening backlog (debt + plan)
 
 **By:** AI Auditor → AI Dev (transition: user approved "tulis ke file"

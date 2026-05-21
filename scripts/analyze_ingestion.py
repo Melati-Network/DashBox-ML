@@ -335,6 +335,48 @@ def _has_recent_market_activity(r, cohort_tick_max, lag_h):
     return tick_lag <= lag_h
 
 
+def apply_market_gap_detection(results: list, lag_h: float = 6.0) -> list:
+    """**D17.V.1** — explicit `MARKET_GAP` as a first-class verdict.
+
+    Extends the D19 conjunction guard (which only emerges `MARKET_GAP`
+    as a DOWNGRADE from `STALE_COLLECTOR`) by also labelling cities
+    whose **weather is FRESH** but whose **market has gone quiet** (no
+    recent ticks relative to the cohort). Without this, such cities
+    silently keep status `OK` and the operator cannot see at a glance
+    that the city is currently in a no-market window.
+
+    Rule (symmetric with D19's shared `_has_recent_market_activity`):
+      * Only relabels `status == "OK"` (does NOT touch
+        `STALE_COLLECTOR` / `CORRUPT` / `OPEN_ERROR` / `NO_TICKS` /
+        `JOIN_FAIL` / `PRICE_WARN` / `THIN` — they carry their own
+        meanings).
+      * Requires the city to have HISTORICAL ticks (`tick_max` not
+        `None`) — a city that never traded stays `NO_TICKS`, not
+        `MARKET_GAP`.
+      * Requires `_has_recent_market_activity(...) == False`.
+
+    Emits `[INFO]`, never `[FAIL]` (same semantics as D19). Cross-ref
+    `DEVELOPER_DEBT.md` D17.V.1; `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
+    """
+    ticks = [t for t in (_parse_ts(r.get("tick_max")) for r in results) if t]
+    cohort_tick_max = max(ticks) if ticks else None
+    if cohort_tick_max is None:
+        return results
+    for r in results:
+        if r.get("status") != "OK":
+            continue
+        if r.get("tick_max") is None:
+            continue                          # never traded ⇒ stays NO_TICKS
+        if not _has_recent_market_activity(r, cohort_tick_max, lag_h):
+            r["status"] = "MARKET_GAP"
+            r.setdefault("issues", []).append(
+                f"D17.V.1: no recent market activity (tick_max="
+                f"{r.get('tick_max')} lags cohort by > {lag_h:.0f}h) "
+                f"with fresh weather ⇒ benign MARKET_GAP (collector C1; "
+                f"auto-recovers when a market returns)")
+    return results
+
+
 def apply_market_gap_guard(results: list, lag_h: float = 6.0) -> list:
     """D19 conjunction guard — corrects the D17 over-flag (`f73d228`).
 
@@ -426,6 +468,7 @@ def main():
     results = [analyze_city(Path(p)) for p in dbs]
     apply_recency_stale(results)            # D17 rule 2 (candidate)
     apply_market_gap_guard(results)         # D19 conjunction guard
+    apply_market_gap_detection(results)     # D17.V.1 first-class verdict
 
     if args.json:
         print(json.dumps(results, indent=2, default=str))

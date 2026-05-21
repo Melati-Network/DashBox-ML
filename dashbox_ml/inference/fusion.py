@@ -32,6 +32,17 @@ from dashbox_ml.utils.cost_model import resolve_rates, round_trip_fee
 logger = logging.getLogger(__name__)
 
 
+class PlaceholderThresholdError(RuntimeError):
+    """D20.G.2 — raised when `inference.strict_thresholds` is True but
+    `inference.min_net_return_calibrated` is False (the threshold is
+    still the D14 #5 / Phase 4 placeholder).
+
+    `DEVELOPER_DEBT.md` D14 #5 + D20.G.2; `D20_PROTOCOL.md` §0 rule 1
+    (*no hyperparameter tuning on day-30 data; no calibrated number
+    until D6*).
+    """
+
+
 class FusionEngine:
     """Per-(timestamp,city,bin) EV decision per EEE §9.1."""
 
@@ -64,6 +75,25 @@ class FusionEngine:
         # (the EEE doc's 12% reinterpreted as a return) — NOT calibrated;
         # real value deferred to D14#5 / post-D6 (DEVELOPER_DEBT D13.5).
         self.min_net_return = float(inf.get("min_net_return", 0.12))
+        # D20.G.2 placeholder-threshold tripwire — operator must explicitly
+        # acknowledge the threshold is calibrated before relying on it for
+        # anything other than DIAGNOSTIC output (D14 #5, D20 §0 rule 1).
+        # Default False = today's state (uncalibrated PLACEHOLDER); a one-
+        # time loud WARN is emitted below to surface the state. With
+        # `strict_thresholds: true` the engine REFUSES to run with a
+        # placeholder (use for the live-trade path post-D6). Behaviour
+        # otherwise byte-identical (the threshold value itself is unchanged).
+        self.min_net_return_calibrated = bool(
+            inf.get("min_net_return_calibrated", False))
+        self.strict_thresholds = bool(inf.get("strict_thresholds", False))
+        if not self.min_net_return_calibrated:
+            logger.warning(
+                "D20.G.2: inference.min_net_return=%.4f is a PLACEHOLDER "
+                "(NOT calibrated; D14 #5 / D20 §0 rule 1). Any number "
+                "emitted while this is True is DIAGNOSTIC ONLY — NOT "
+                "PERFORMANCE (D10). Set inference.min_net_return_calibrated="
+                "true ONLY after the D6 / Phase 4 calibration lands.",
+                self.min_net_return)
         # D5: inference-side circularity guard (covers the
         # regression→norm.cdf→model_prob path the training binary guard
         # cannot see). flag+record by default; opt-in hard suppression.
@@ -104,6 +134,15 @@ class FusionEngine:
 
     # ---- core ------------------------------------------------------- #
     def fuse(self, df: pd.DataFrame) -> pd.DataFrame:
+        # D20.G.2: hard refuse when strict mode is on AND the threshold
+        # is still the placeholder. Belt-and-braces vs the __init__ WARN.
+        if self.strict_thresholds and not self.min_net_return_calibrated:
+            raise PlaceholderThresholdError(
+                f"inference.strict_thresholds=true but "
+                f"min_net_return={self.min_net_return:.4f} is the "
+                f"D14 #5 PLACEHOLDER (min_net_return_calibrated=false). "
+                f"Refusing to run — calibrate post-D6 first, or unset "
+                f"strict_thresholds for DIAGNOSTIC runs (D20 §0 rule 1).")
         df = df.copy()
         n = len(df)
         bd: Dict = {"total_rows": n}
@@ -254,6 +293,15 @@ class FusionEngine:
         bd["final_no_trade"] = int(n - bd["final_buy_yes"])
         bd["min_net_edge"] = self.min_net_edge
         bd["min_net_return"] = self.min_net_return        # D13.5 gate (placeholder)
+        # D20.G.2: record calibration state so any consumer of the
+        # signal_breakdown (audit logs, weekly review, day-30 report)
+        # can tell at a glance whether the threshold is trustworthy.
+        bd["min_net_return_calibrated"] = self.min_net_return_calibrated
+        if not self.min_net_return_calibrated:
+            bd["placeholder_warning"] = (
+                "DIAGNOSTIC ONLY — min_net_return is the D14 #5 / Phase "
+                "4 PLACEHOLDER; do NOT report counts/PnL as performance "
+                "(D10 / D20 §0 rule 1).")
         self._last_breakdown = bd
         self._log_breakdown(bd)
         return df
