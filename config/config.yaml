@@ -342,6 +342,22 @@ inference:
   # `DEVELOPER_DEBT.md` D13.X.5.1 + D13.1.
   forecast_window_k: null
 
+  # --- D12.X.3 probability calibration (Phase 1.5 plumbing) ---
+  # Pluggable calibrator for `model_prob`. Default `identity` =
+  # today's pass-through (EEE §9.1 step 5; byte-identical). Phase 4
+  # post-D6 swaps in `isotonic` / `platt` / `beta` fitted on real
+  # outcomes (D12.3). Cross-ref: `DEVELOPER_DEBT.md` D12.X.3 + D12.3.
+  calibrator: identity
+
+  # --- D12.X.1 max_drawdown_2h risk model (Phase 1.5 plumbing) ---
+  # EEE §11.2 Kelly cap = 0.05 / max_dd. Default `null` keeps the
+  # scalar `kelly_cap` path (today's hardcoded 0.10). Setting
+  # `constant` with the default param produces byte-identical sizing
+  # (max_dd=0.5 → cap=0.10). Phase 4 swaps in a trained predictor
+  # (D12.1 acceptance). Cross-ref: `DEVELOPER_DEBT.md` D12.X.1 + D12.1.
+  risk_model: null
+  risk_model_params: {}
+
   # D5: inference-side circularity guard. corr(model_prob, market_prob)
   # is computed + recorded (signal_breakdown.json) on every decision run;
   # |corr| >= market_corr_warn → loud warning. suppress_on_market_corr

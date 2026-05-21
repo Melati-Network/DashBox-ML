@@ -1,5 +1,87 @@
 # DashBox-ML Worklog
 
+## 2026-05-21: Phase 1.5 minggu-7 — D12.X.3 + D12.X.1 (interface skeletons begin)
+
+**By:** AI Dev (continuation; user approved "lanjut minggu 7").
+
+### Change
+
+- **D12.X.3 🟢** — `dashbox_ml/inference/calibration.py`:
+  - Abstract `Calibrator` with `transform(probs: ndarray) -> ndarray`.
+  - `IdentityCalibrator` default — clips into `[0, 1]` and preserves
+    NaN; output byte-identical with today's pre-D12.X.3 path.
+  - `build_calibrator(config)` factory; unknown name raises
+    `ValueError` with operator-friendly D6 timeline hint.
+  - Wired into `FusionEngine._apply_m1_signal`: applies the
+    calibrator's `transform` to `norm.cdf(z)` BEFORE writing
+    `model_prob`. Default `IdentityCalibrator` ⇒ `model_prob`
+    unchanged.
+  - `config/config.yaml`: `inference.calibrator: identity` (default).
+  - Breakdown records `calibrator` field with the active name.
+- **D12.X.1 🟢** — `dashbox_ml/training/risk_model.py`:
+  - Abstract `RiskModel` with `predict_max_dd(features) -> Series`.
+  - `ConstantRiskModel(max_dd_value=0.5)` default; rejects
+    non-positive / non-finite values on construction.
+  - `kelly_cap_from_max_dd(max_dd, default_cap, upper_clip=1.0)` helper
+    implementing the EEE §11.2 formula `risk_cap = 0.05 / max_dd`,
+    clipping to `[0, upper_clip]` and falling back to `default_cap` on
+    NaN / non-positive predictions (so a pathological forecast cannot
+    inflate sizing).
+  - `build_risk_model(config)` factory; missing key returns `None`
+    (today's scalar `kelly_cap` path); unknown name raises loud.
+  - Wired into `FusionEngine`: when `risk_model` is configured,
+    Kelly cap becomes per-row `kelly_cap_from_max_dd(...)`; otherwise
+    the legacy scalar `self.kelly_cap` is used. `ConstantRiskModel`
+    default (0.5) yields per-row cap 0.10 — byte-identical with
+    today's hardcoded `kelly_cap = 0.10`.
+  - `config/config.yaml`: `inference.risk_model: null` (default),
+    `inference.risk_model_params: {}`.
+  - Breakdown records `risk_model` field with the active name (or
+    `None` for the legacy path).
+- **`KELLY_CAP_NUMERATOR = 0.05`** exported from `risk_model` so
+  the EEE §11.2 numerator can't drift silently — D20.G.3 lock could
+  pick this up in a future revision.
+
+### Files
+
+- `dashbox_ml/inference/calibration.py` (new, ~75 LOC).
+- `dashbox_ml/training/risk_model.py` (new, ~140 LOC).
+- `dashbox_ml/inference/fusion.py` (modified — calibrator + risk_model
+  wiring + breakdown records).
+- `config/config.yaml` (modified — `calibrator: identity`,
+  `risk_model: null`).
+- `tests/test_d12_x_3_calibration.py` (new, 15 tests).
+- `tests/test_d12_x_1_risk_model.py` (new, 20 tests).
+
+### Verification
+
+- `python -m pytest tests/` → **374 passed, 0 failed, 0 skipped**
+  (339 → 374, +35 new this session). No regressions; existing
+  fusion / backtest / inference tests all still green with the
+  default identity / null configurations (proving byte-identical).
+- Targeted: D12.X.3 15/15; D12.X.1 20/20.
+
+### Debt/status
+
+- **Closed (🟢):** D12.X.3, D12.X.1 (2 sub-items this session;
+  cumulative 14/16 Phase 1.5 closed).
+- **D12.X family: 🟡 2/4** (X.2 RiskManager + X.5 m3 magnitude
+  sizing remaining).
+- **D20.H 🟢 6/6, D20.G 🟢 4/4, D17.V.1 ✅, D13.X.5.1 ✅** unchanged.
+- **Open (🔴):** D12.X.2 (RiskManager), D12.X.5 (m3 magnitude
+  sizing) — 2 sub-items remaining.
+
+### Hard rule re-asserted
+
+- Both interfaces default to identity / null ⇒ byte-identical
+  with the pre-Phase-1.5 code path. Tests explicitly assert this
+  via `pd.testing.assert_series_equal` on `size_usd` / `model_prob`.
+- Phase 4 (post-D6) only swaps in the fitted implementation — call
+  sites stay untouched. That is the entire point of these skeletons.
+- `D20_PROTOCOL.md` §7 Amendments still empty; SHA256 byte-locked.
+
+---
+
 ## 2026-05-21: Phase 1.5 minggu-6 — D20.G.4 + D13.X.5.1 (D20.G 4/4 COMPLETE)
 
 **By:** AI Dev (continuation; user approved "lanjut minggu 6").

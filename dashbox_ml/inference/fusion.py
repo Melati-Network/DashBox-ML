@@ -27,6 +27,12 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
+from dashbox_ml.inference.calibration import Calibrator, build_calibrator
+from dashbox_ml.training.risk_model import (
+    RiskModel,
+    build_risk_model,
+    kelly_cap_from_max_dd,
+)
 from dashbox_ml.utils.cost_model import resolve_rates, round_trip_fee
 
 logger = logging.getLogger(__name__)
@@ -116,6 +122,18 @@ class FusionEngine:
         _k = inf.get("forecast_window_k", None)
         self.forecast_window_k: Optional[int] = (
             int(_k) if _k is not None else None)
+        # D12.X.3 — probability calibration interface (Phase 1.5
+        # plumbing). Default `IdentityCalibrator` ⇒ byte-identical
+        # with today's prob_win = model_prob (EEE §9.1 step 5). Phase 4
+        # swaps the implementation; nothing in the call sites changes.
+        self.calibrator: Calibrator = build_calibrator(inf)
+        # D12.X.1 — risk-model interface (Phase 1.5 plumbing). Default
+        # ``None`` ⇒ Kelly cap stays the scalar ``self.kelly_cap``
+        # (today's behaviour). When a model is configured, the cap
+        # becomes per-row ``KELLY_CAP_NUMERATOR / max_dd`` (EEE §11.2),
+        # falling back to ``kelly_cap`` on NaN / non-positive
+        # predictions so pathological output cannot inflate sizing.
+        self.risk_model: Optional[RiskModel] = build_risk_model(inf)
         self._last_breakdown: Dict = {}
 
     # ---- helpers ---------------------------------------------------- #
@@ -135,7 +153,10 @@ class FusionEngine:
         df["pred_sigma"] = self._get_sigma(df, self.sigma_proxy)
         df["z_score"] = ((df["pred_m1_temp_regression"] - df["bin"])
                          / df["pred_sigma"].clip(lower=0.1))
-        df["model_prob"] = norm.cdf(df["z_score"])
+        # D12.X.3 — apply the probability calibrator. Default
+        # IdentityCalibrator means today's pass-through (byte-identical).
+        raw_prob = norm.cdf(df["z_score"])
+        df["model_prob"] = self.calibrator.transform(np.asarray(raw_prob))
         df["market_prob"] = pd.to_numeric(df["mid_price"], errors="coerce")
         df["gross_edge"] = df["model_prob"] - df["market_prob"]
         return df
@@ -243,12 +264,19 @@ class FusionEngine:
         tradeable = (g_dir & g_edge & g_conf & g_regime & g_liq
                      & g_slip & g_time & g_imp & g_conflict & g_window)
 
-        # §11.2 fractional Kelly (risk-cap term skipped — no risk model)
+        # §11.2 fractional Kelly. D12.X.1: per-row cap from RiskModel
+        # when configured; otherwise the scalar ``kelly_cap`` (today).
         pw = df["prob_win"].clip(1e-6, 1 - 1e-6)
         b = (df["net_edge"] / (1 - pw)).replace([np.inf, -np.inf], np.nan)
         kelly = (pw * b - (1 - pw)) / b
-        size_frac = (kelly * self.kelly_fraction).clip(lower=0.0,
-                                                       upper=self.kelly_cap)
+        if self.risk_model is not None:
+            max_dd = self.risk_model.predict_max_dd(df)
+            cap = kelly_cap_from_max_dd(max_dd, default_cap=self.kelly_cap)
+            size_frac = (kelly * self.kelly_fraction).clip(lower=0.0,
+                                                           upper=cap)
+        else:
+            size_frac = (kelly * self.kelly_fraction).clip(
+                lower=0.0, upper=self.kelly_cap)
         kelly_ok = kelly > 0                                          # §11.2 kelly<=0 → no trade
         tradeable = tradeable & kelly_ok
 
@@ -310,6 +338,9 @@ class FusionEngine:
         bd["fail_kelly_nonpositive"] = int((~kelly_ok).sum())
         bd["fail_forecast_window"] = int((~g_window).sum())
         bd["forecast_window_k"] = self.forecast_window_k
+        bd["calibrator"] = self.calibrator.name
+        bd["risk_model"] = (self.risk_model.name if self.risk_model
+                            is not None else None)
         bd["final_buy_yes"] = int((df["signal"] == "BUY_YES").sum())
         bd["final_no_trade"] = int(n - bd["final_buy_yes"])
         bd["min_net_edge"] = self.min_net_edge
