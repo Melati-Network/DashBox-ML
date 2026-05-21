@@ -1,5 +1,74 @@
 # DashBox-ML Worklog
 
+## 2026-05-21: Phase 1.5 — pre-D6 hardening backlog (debt + plan)
+
+**By:** AI Auditor → AI Dev (transition: user approved "tulis ke file"
+setelah laporan audit).
+
+### Context
+
+Konsultasi auditor: "boleh nggak kita sempurnakan pipeline sekarang
+sembari menunggu D6?" Verdict audit: **separuh benar** — calendar-
+decoupled work boleh & sebagian besar sudah selesai (Phase 1–3
+hijau), tapi *aktivasi fitur / tuning threshold / training breadth
+pada < D6 data* melanggar D20 §0 (locked 2026-05-21), D6/D10 standing
+rule, D18 acceptance, D12.4, D14 #5. Sebagai tindak lanjut: user minta
+daftar konkret task code-only yang **masih boleh** dikerjakan pre-D6.
+
+### Change
+
+- `docs/DEVELOPER_DEBT.md` — sub-item baru di:
+  - **D20**: §"Sub-items (Phase 1.5 breakdown)" — `D20.H.1–.6`
+    (day-30 harness 6 file di `dashbox_ml/diagnostics/d20_*.py` +
+    runner + renderer) dan `D20.G.1–.4` (anti-contamination guards
+    yang menegakkan §0 di kode: holdout-tail enforcer, placeholder-
+    threshold tripwire, pre-registration drift detector, D18
+    flag-flip gate).
+  - **D12**: §"D12.X — Interface skeletons (calendar-decoupled half)" —
+    `D12.X.1/.2/.3/.5` (interface = code-only dengan identity default,
+    byte-identical today; Phase 4 swap implementasi tanpa rebuild API).
+  - **D17**: split remaining ⏳ jadi `D17.V.1` (explicit MARKET_GAP
+    verdict, code-only) vs fine `lag_h` threshold (tetap post-D6).
+  - **D13**: tambah `D13.X.5.1` sub di D13.1 — forecast-window knob
+    plumbing default disabled; decision tetap post-D6.
+- `docs/DEVELOPER_DEBT_PLAN.md` — section baru **Phase 1.5** (pre-D6
+  hardening & D20 harness) dengan 16-item dependency table + slot
+  saran mingguan + critical-path minimal; mermaid DAG diperluas
+  dengan subgraph `PHASE 1.5` (kuning) di antara Phase 1–3 done dan
+  pure-calendar Phase 4; Status/phase index ditambah 5 baris untuk
+  item baru; critical-path sentence diperbarui memasukkan
+  `D20.G.1 + D20.H.1 + D20.H.5` sebagai minimum pre day-30.
+- `WORKLOG.md` — entri ini.
+
+### Verification
+
+- N/A (docs-only change; tidak ada perubahan kode/test). Konsistensi:
+  cross-ref ke `D20_PROTOCOL.md` §0/§1/§2/§3/§4/§5/§6/§7 sudah
+  match; setiap item baru memiliki `(Acceptance, Est, Dep)` dan
+  default = byte-identical agar tidak ada perilaku berubah hari ini.
+
+### Debt/status
+
+- **Opened:** D20.H.1, D20.H.2, D20.H.3, D20.H.4, D20.H.5, D20.H.6,
+  D20.G.1, D20.G.2, D20.G.3, D20.G.4, D12.X.1, D12.X.2, D12.X.3,
+  D12.X.5, D17.V.1, D13.X.5.1 — semua 🔴, semua calendar-decoupled,
+  Phase 1.5.
+- **Closed:** none (semua baru open; pekerjaan implementasi belum
+  dimulai).
+- **Phase index:** D20.H, D20.G, D12.X, D17.V.1, D13.X.5.1 ditambah
+  ke index di `DEVELOPER_DEBT_PLAN.md`.
+
+### Hard rule re-asserted
+
+Tidak satupun item Phase 1.5 boleh memajukan D6 atau mengubah
+perilaku default hari ini. Semua harus default OFF / identity /
+byte-identical, semua di-tes pada synthetic / time-rescaled data,
+semua output bertanda `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)` bila
+relevan. `D20_PROTOCOL.md` §7 Amendments tetap kosong (protokol
+clean) sampai 2026-06-15.
+
+---
+
 ## 2026-05-20: Developer role — mandatory WORKLOG & doc updates
 
 **By:** AI Dev (Cursor).

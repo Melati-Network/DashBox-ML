@@ -425,6 +425,26 @@ remain open:
    sign-conflict veto is applied, but m3 magnitude is not yet a primary
    sizing input (subsumed by D6: needs a trustworthy m3 first).
 
+### D12.X — Interface skeletons (calendar-decoupled half) 🔴 (auditor split 2026-05-21)
+
+D12.1/.2/.3/.5 *value* is calendar-gated (needs D6 data). The *interface
+contract* is not — it is code, can be authored now with **default = today's
+behaviour (byte-identical)** so Phase 4 swaps the implementation, not the
+API. Risk: over-design lock-in if the contract turns out wrong post-D6.
+Mitigation: each interface is a **single method** with an identity default.
+
+| Sub-item | Maps to | Deliverable | Default (byte-identical) | Est. |
+|---|---|---|---|---|
+| **D12.X.1** `max_drawdown_2h` risk-model interface | D12.1 | `dashbox_ml/training/risk_model.py` — abstract `RiskModel.predict_max_dd(features) -> Series`. Wired ke Kelly `risk_cap = 0.05/max_dd` (D12.1 acceptance) tapi nilai numerator fixed = 0.05 → kelly cap identik sekarang. | Identity (constant 0.05) | S–M (1–2d) |
+| **D12.X.2** `RiskManager` skeleton (daily circuit breakers) | D12.2 | `dashbox_ml/inference/risk_manager.py` — portfolio-state class (open positions, daily P&L tracker, breaker stub `daily_drawdown < 10%`). Default = pass-through. | Pass-through | M (2–3d) |
+| **D12.X.3** `prob_win` calibration interface | D12.3 | `dashbox_ml/inference/calibration.py` — abstract `Calibrator.transform(prob) -> prob`. Pluggable: isotonic / Platt / beta-calibration. Default = identity (`prob_win = model_prob`, == today per EEE §9.1 step 5). | Identity | S–M (1–2d) |
+| **D12.X.5** m3 magnitude sizing input | D12.5 | `fusion.py`: tambah `m3_magnitude_weight` config; plumbing m3 magnitude → Kelly sizing. Default `weight = 0.0` (m3 tetap sign-veto only via m8, == today). | OFF (weight=0) | S–M (1–2d) |
+
+**Acceptance D12.X.** Suite hijau dengan semua flag/default OFF (perilaku
+byte-identical dengan current). Phase 4 = ganti default value / fit
+real model, **bukan rebuild API**. Cross-refs: D6 (still gates value),
+D11 (slippage input for X.1), D14 (cost model for X.2 breaker).
+
 ## D13 — Strategy intent vs implementation (capture before data grows) 🔴
 
 Recorded so the trading thesis is not lost while we wait for data (D6).
@@ -442,6 +462,13 @@ NOT do (or only does implicitly) and must not be forgotten:
    window (±k bins, k from `sigma`/forecast error) to cut noise/compute —
    but it must not blind us to mispriced far bins (EEE §9.3). Decide if
    this is worth a config gate after D6.
+
+   - **D13.X.5.1 (code-only plumbing, Phase 1.5) 🔴** (auditor split
+     2026-05-21): tambah `inference.forecast_window_k: null` config
+     (default `null` = disabled = today's behaviour). Bila set, fusion
+     membatasi scoring ke ±k bins dari forecast peak. Tes: default
+     `null` → byte-identical; nilai > 0 → narrower decision set.
+     **Decision *apakah pakai* tetap post-D6.** Est: S (1d).
 2. **Timing intelligence is learned, not engineered.** "Market gets busy
    < n h before peak", "impossible bins resolve < n h before peak",
    "enter only near the peak" — the doc supports this via regime,
@@ -901,8 +928,13 @@ market windows; cross-ref **D6**.
   `WEEKLY_MAINTENANCE.md` Step 2; D6 reframed to market-windows.
 - ✅ chicago reclassified benign; orphan doc relocated (M5).
 - ⏳ **Explicit `MARKET_GAP` verdict + fine lag-threshold calibration**
-  — deliberately **post-D6** (6 h is a safe wide bound now; the
-  operator caveat covers the rest meanwhile).
+  — split into two layers (auditor 2026-05-21):
+  - **D17.V.1 (code-only, Phase 1.5) 🔴** — surface `MARKET_GAP` as a
+    first-class verdict in `analyze_ingestion.py` per-city breakdown +
+    GATE footer (today handled internally by D19 conjunction guard but
+    not labelled). Deterministic test. Est: S (0.5d).
+  - **Fine `lag_h` threshold** — stays post-D6 (6 h wide bound + D19
+    operator caveat covers the interim).
 - ⏳ **Maintainer action:** restart the `lagos` collector on the VPS
   (like D7's re-pull). chicago: none — benign.
 
@@ -1158,6 +1190,39 @@ not move it) & **D10** (synthetic = plumbing only); informs **D13**
 (model architecture: static vs rolling) and **D6** sequencing; uses
 **D14**/**D3** breakeven (net-edge after cost); reuses **D4** firewall
 + **D18** scaffold for the integrity checks.
+
+### Sub-items (Phase 1.5 breakdown — auditor consultation 2026-05-21)
+
+The §6 "calendar-decoupled work" of `D20_PROTOCOL.md` and the §0
+anti-contamination rules are broken into concrete, tracked sub-items
+below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
+
+#### D20.H — Day-30 diagnostic harness (calendar-decoupled) 🔴
+
+| Sub-item | Deliverable | Spec | Est. |
+|---|---|---|---|
+| **D20.H.1** Integrity (I1–I6) | `dashbox_ml/diagnostics/d20_integrity.py` + `tests/test_d20_integrity.py` — Boolean asserts: `feature_policy.assert_no_banned()`, `group_split` OVERLAP=0 lintas WF + holdout-tail, `merge_asof` D11 ↔ D15 ↔ aligned 1:1, GATE (D17/D19) behaviour pada market-gap real, `model_guard.check_registry_health`, `is_dead_quote` respected oleh tiap `mid_price` path. | §1 | M (2–3d) |
+| **D20.H.2** Edge-as-CI reporter (E1–E6) | `dashbox_ml/diagnostics/d20_edge_ci.py` + tests — Brier(model), Brier(market), skill score **CI95 bootstrap** stratified `(city,target_date)` B=1000, ECE 10-bin, hit-rate-above-breakeven CI, breakeven line dari `utils/cost_model.py`. | §2 | M (2–3d) |
+| **D20.H.3** Regime half-life probe (R1–R3) | `dashbox_ml/diagnostics/d20_regime.py` + tests — rolling-window train→predict `ECE_drift(w)` untuk w ∈ {5,10,15,20}d, `feature_corr(w)` Spearman top-10 importance, `t*` halflife = smallest w dimana ECE_drift ≥ 2× baseline. Synthetic concept-drift test. | §3 | M–L (3–5d) |
+| **D20.H.4** NO-side boundary probe (B1–B5) | `dashbox_ml/diagnostics/d20_no_side.py` + tests — boundary count median per market, NO depth distribution at cheapest ask, `model_AUC` vs `market_AUC` pada `(winner, ±1)` pairs, gap CI95. | §4 + `EDGE_INVESTIGATION.md` §3.3–§3.4 | M (2–3d) |
+| **D20.H.5** Day-30 runner | `scripts/run_d20_day30.py` — orchestrasi 4 harness → `reports/D20_day30_<YYYY-MM-DD>.md` format §5. Synthetic dry-run end-to-end test. | §5 | S (1d) |
+| **D20.H.6** Report renderer | `dashbox_ml/diagnostics/d20_report.py` + template — strict format §5, *forbidden phrases* filter (no "promising", no executive summary, no ekstrapolasi); wajib stempel `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)`. | §5 + §0 rule 4 | S–M (1–2d) |
+
+#### D20.G — Anti-contamination guards (kode menegakkan §0) 🔴
+
+| Sub-item | Deliverable | Spec | Est. |
+|---|---|---|---|
+| **D20.G.1** Holdout-tail isolation enforcer | `dashbox_ml/diagnostics/holdout_tail.py` + tes. 25 % market terakhir (urut `resolved_at`) = *forbidden set*; `assert_no_holdout_touched(...)` dipanggil di entry-point training/inference/backtest kecuali explicit `unlock_holdout=True` + loud warn. | §0 rule 5 | S–M (1–2d) |
+| **D20.G.2** Placeholder-threshold tripwire | `fusion.py`/`run_inference.py`: kalau `inference.min_net_return` = sentinel-placeholder, refuse atau `[WARN] DIAGNOSTIC ONLY` di output. Mencegah angka placeholder bocor jadi P&L "real". | **D14** #5, §0 rule 1 | S (0.5d) |
+| **D20.G.3** Pre-registration drift detector | Test yang membaca `D20_PROTOCOL.md` hash + verifikasi ID metrik (I*/E*/R*/B*) + threshold value match implementasi di `d20_*.py`. Mismatch = fail CI dengan pesan "protocol drift — log §7 amendment". | §0 rule 2, §7 | S–M (1–2d) |
+| **D20.G.4** D18 flag-flip gate | Test/script yang assert: `features.derived_signals_enabled=true` butuh amendment entry di `D20_PROTOCOL.md` §7 atau commit-message tag `[D6-GATED-OVERRIDE]`. Mencegah unintentional flip. | **D18** acceptance | S (0.5d) |
+
+**Acceptance D20.H + D20.G.** Semua 6 file harness ada & hijau pada
+synthetic + time-rescaled data; semua 4 guard aktif di CI; satu
+negative-test (sengaja flip flag tanpa amendment) merah by design.
+Phase 1.5 exit target ≈ **2026-06-14** (≥ 4 hari sebelum day-30
+fires 2026-06-18). Tidak satupun komponen di sini emit angka ke
+docs/README di luar label `DIAGNOSTIC ONLY — NOT PERFORMANCE (D10)`.
 
 ---
 

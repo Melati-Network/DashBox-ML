@@ -46,19 +46,34 @@ flowchart TD
     D11 --> D3
     D11 --> D9["D9 (m2 reframe — subsumed by D1)"]
 
+    subgraph P15["PHASE 1.5 — pre-D6 hardening (calendar-decoupled, default OFF)"]
+        direction TB
+        D17V["D17.V.1<br/>MARKET_GAP verdict"]
+        D20G["D20.G.1–.4<br/>anti-contamination guards"]
+        D20H["D20.H.1–.6<br/>day-30 harness"]
+        D12Xi["D12.X.1/.2/.3/.5<br/>interface skeleton (identity)"]
+        D13X51["D13.X.5.1<br/>forecast-window knob"]
+    end
+    D3 --> P15
+    D15 --> P15
+    D11 --> P15
+    D10 --> P15
+
     subgraph CAL["PURE CALENDAR (Phase 4 only)"]
         direction TB
         D6["D6<br/>≥~80d data<br/>collector only — cannot be worked, only waited"]
-        D12X["D12.1/.2/.3/.5"]
-        D13X["D13.1–.4"]
+        D12X["D12.1/.2/.3/.5 (values)"]
+        D13X["D13.1–.4 (decisions)"]
     end
-    D3 -.unblocks.-> CAL
+    P15 -.feeds.-> CAL
 
     classDef cal fill:#FFEBEE,stroke:#C62828,color:#000
     classDef done fill:#E8F5E9,stroke:#2E7D32,color:#000
     classDef ready fill:#E3F2FD,stroke:#1565C0,color:#000
+    classDef p15 fill:#FFF8E1,stroke:#F57C00,color:#000
     class D6,D12X,D13X cal
     class D13_5,D14C,D10,D8,D4,D5,D7,D15,D11,D3,D9,D12_4 ready
+    class D17V,D20G,D20H,D12Xi,D13X51 p15
 ```
 
 Read top-to-bottom = required order. D6 / the right-hand "PURE CALENDAR"
@@ -121,6 +136,55 @@ maker-fill PnL only ever reported with its fill-risk band.
 realized-return-after-spread + correct costs; reproducible (NOT
 significant until D6).
 
+## Phase 1.5 — Pre-D6 hardening & D20 harness (NEW 2026-05-21)
+
+> **Auditor consultation 2026-05-21.** Phases 1–3 hijau; D20 protocol
+> dikunci hari ini. Sebelum day-30 fires (2026-06-18) ada
+> calendar-decoupled work yang **belum** dieksekusi: (a) **D20.H**
+> harness (`D20_PROTOCOL.md` §6), (b) **D20.G** anti-contamination
+> guards (`D20_PROTOCOL.md` §0 enforced in code), (c) **D12.X**
+> interface skeleton (split dari Phase 4 D12.1/.2/.3/.5 — interface
+> = code-only, value = D6-gated), (d) **D17.V.1** explicit MARKET_GAP
+> verdict, (e) **D13.X.5.1** forecast-window knob plumbing.
+>
+> **Hard rule (un-violated by Phase 1.5):** semua deliverable default OFF
+> / byte-identical dengan perilaku hari ini, semua di-tes pada synthetic
+> / time-rescaled data. Tidak ada yang memajukan D6 — tujuannya: saat
+> D6 tiba, Phase 4 = swap nilai/implementasi, bukan engineering.
+>
+> **Target exit ≈ 2026-06-14** (≥ 4 hari buffer sebelum day-30 fires).
+> Total estimasi ~20–30 dev-days; D6 ≈ 11 minggu dari sekarang.
+
+Urutan dependency (hanya item di Phase 1.5; semua Phase 1–3 ✅):
+
+| # | Item | Dep | Est. | Slot saran |
+|---|---|---|---|---|
+| 1 | **D17.V.1** explicit `MARKET_GAP` verdict | D19✅ | S (0.5d) | minggu 1 — quick win |
+| 2 | **D20.G.1** holdout-tail isolation enforcer | D15✅, D3✅ | S–M (1–2d) | minggu 1 — guard sebelum harness baca data |
+| 3 | **D20.G.2** placeholder-threshold tripwire | D14✅ | S (0.5d) | minggu 1 |
+| 4 | **D20.H.1** integrity harness (I1–I6) | D4/D8/D15/D17,19✅ | M (2–3d) | minggu 2 |
+| 5 | **D20.H.6** report renderer (skeleton) | — | S–M (1–2d) | minggu 2 (paralel #4) |
+| 6 | **D20.H.2** edge-as-CI reporter (E1–E6) | D14✅, D3✅ | M (2–3d) | minggu 3 |
+| 7 | **D20.H.4** NO-side boundary probe (B1–B5) | D15✅, D11✅ | M (2–3d) | minggu 3 (paralel #6) |
+| 8 | **D20.H.3** regime half-life probe (R1–R3) | D10✅ | M–L (3–5d) | minggu 4 |
+| 9 | **D20.H.5** day-30 runner | H.1–H.4 | S (1d) | minggu 5 |
+| 10 | **D20.G.3** pre-registration drift detector | H.1–H.4 | S–M (1–2d) | minggu 5 |
+| 11 | **D20.G.4** D18 flag-flip gate | D18✅ | S (0.5d) | minggu 5 |
+| 12 | **D13.X.5.1** forecast-window knob plumbing | — | S (1d) | minggu 6 |
+| 13 | **D12.X.3** `prob_win` calibration interface | D5✅, D14✅ | S–M (1–2d) | minggu 6 |
+| 14 | **D12.X.1** `max_drawdown_2h` risk-model interface | D11✅ | S–M (1–2d) | minggu 6 |
+| 15 | **D12.X.5** m3 magnitude sizing plumbing | — | S–M (1–2d) | minggu 7 |
+| 16 | **D12.X.2** `RiskManager` skeleton | — | M (2–3d) | minggu 7–8 |
+
+**Critical path minimal (kalau hanya 3 task ini hijau pre day-30,
+protokol bisa fire dengan deliverable yang sah):** D20.G.1 → D20.H.1
+→ D20.H.5. Sisanya menambah kualitas diagnostic & guard permanen.
+
+**Phase 1.5 exit:** 6 harness D20 hijau pada synthetic + time-rescaled
+data; 4 guard D20.G aktif di CI; satu negative-test sengaja merah by
+design; interface D12.X.1/.2/.3/.5 hijau dengan default identity
+(byte-identical); `D20_PROTOCOL.md` §7 Amendments masih kosong.
+
 ## Phase 4 — Validation gate + post-D6 calibration (calendar-gated)
 
 Worked **only** once D6 matures. Approx timeline (data started
@@ -170,14 +234,20 @@ real slippage; D1–D15 Acceptances closeable.
 | **D18** (wire derived signals → training features) | post-audit | scaffold now / **value gated by D6** | 🟡 2026-05-19 — calendar-decoupled scaffold landed: feature_policy D18 firewall groups + `derived_signals.py` gated 1:1 join (default OFF = byte-identical) + config/CLI wiring; 12 D18 tests, D4/D10 updated, suite 122 green. Flag-ON + value claim still D6-gated by design (audit standing rule) |
 | **D19** (D17 over-flag fix: conjunction guard) | post-audit | done / threshold D6 | 🟢 RESOLVED 2026-05-19 — `apply_market_gap_guard` + shared `_has_recent_market_activity` predicate: stale ∧ no recent ticks ⇒ benign MARKET_GAP (`[INFO]`, GATE OK); stale ∧ recent ticks ⇒ STALE_COLLECTOR kept. Both D17 rules, never overrides CORRUPT; 9 tests, D17 unaffected, suite 130 green. Shared defn for collector C5; only `lag_h` post-D6 |
 | **D20** (day-30 pre-registered diagnostic + regime half-life probe) | post-audit | scaffold now / **run at day-30 (pre-D6, non-gating); interpret post-D6** | 🔴 2026-05-19 — surfaced by consultation: 2-clock tension (statistical power vs stationarity). Does **NOT** move D6 (still the sole value-claim gate). Adds a *pre-registered* day-30 checkpoint whose deliverable is **diagnostics, not go/no-go**: pipeline integrity on real data + edge-as-CI vs breakeven (green only if CI-lower > breakeven) + regime half-life probe (retunes static-vs-rolling **D13** architecture). Eval protocol locked BEFORE the look (anti-forking-paths). Day-30 numbers NEVER quoted as performance (D10 rule) |
+| **D20.H.1–.6** (day-30 diagnostic harness — code) | **1.5** | no (calendar-decoupled per `D20_PROTOCOL.md` §6) | 🔴 added 2026-05-21 — 6 sub-files in `dashbox_ml/diagnostics/d20_*.py` + tests + runner + renderer; all synthetic-testable |
+| **D20.G.1–.4** (anti-contamination guards — code enforces §0) | **1.5** | no | 🔴 added 2026-05-21 — holdout-tail enforcer, placeholder-threshold tripwire, pre-registration drift detector, D18 flag-flip gate |
+| **D12.X.1/.2/.3/.5** (interface skeletons; values stay Phase 4) | **1.5** | no (interface) / yes (values → P4) | 🔴 added 2026-05-21 — split from D12.1/.2/.3/.5: interface = code-only with identity defaults (byte-identical today); Phase 4 only swaps the implementation |
+| **D17.V.1** (explicit `MARKET_GAP` verdict) | **1.5** | no | 🔴 added 2026-05-21 — surface verdict in `analyze_ingestion.py` + GATE footer; threshold calibration stays post-D6 |
+| **D13.X.5.1** (forecast-window knob plumbing) | **1.5** | no (plumbing) / yes (decision → P4) | 🔴 added 2026-05-21 — config gate default disabled; D13.1 decision stays post-D6 |
 
 > D16/D17 surfaced by the 2026-05-18 doc audit, NOT regressions of it
 > (proven: the 2 red tests fail identically at `87ea1c2`, pre-doc-work;
 > no test reads the moved docs). Calendar-decoupled, not D6-blocking.
 
 **Critical path to a trustworthy first trade:**
-D13.5 → D10 → D14(code) → D15 → D11 → D3 → **D6 wait** → D12.3 +
-D14 #5 calibration.
+D13.5 → D10 → D14(code) → D15 → D11 → D3 → **D20.G.1 + D20.H.1 +
+D20.H.5** (Phase 1.5 minimum, in time for day-30 fire 2026-06-18) →
+**D6 wait** → D12.3 + D14 #5 calibration.
 
 *Owner: ML/dev. Re-sequence when an item's Acceptance closes or a new
 debt lands. Linked from `README.md` and `DEVELOPER_DEBT.md`.*
