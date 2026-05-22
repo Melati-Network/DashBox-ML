@@ -206,6 +206,9 @@ class CityLabelGenerator:
             df["resolved_actual_temp_c"] = np.nan
             return df
 
+        # Normalize market_type casing to prevent silent join failures (D24)
+        res_df["market_type"] = res_df["market_type"].str.lower()
+
         # target_date in DuckDB is DATE; in features it's datetime
         res_df["target_date"] = pd.to_datetime(res_df["target_date"], utc=True)
         df["target_date"] = pd.to_datetime(df["target_date"], utc=True)

@@ -1271,6 +1271,21 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 > - Add timezone-stripping defensive parsing to handle cases where DuckDB engine parses target date as tz-aware UTC.
 > - Verify all temporal tests, per-city pipelines, DuckDB, inference, and training tests pass green.
 
+## D24 — Case Mismatch in CityLabelGenerator 🔴
+
+> **Context:** Surfaced during the 2026-05-22 training audit after the user reported that retraining enabled models resulted in `Skipping m1_temp_regression: only 0 valid rows` across all 51 cities.
+>
+> **Evidence:** In `CityLabelGenerator._merge_resolutions` (`dashbox_ml/labels/city_generator.py`), the featured cache dataframe (`df`) contains lowercase `market_type` strings (e.g., `"high"`), whereas the `resolutions` table queried from DuckDB (`res_df`) contains uppercase `market_type` strings (e.g., `"HIGH"`). The merge operation `df = df.merge(res_df, on=["market_type", "target_date"], how="left")` silently fails to match any resolution rows due to this case mismatch. Consequently, `winning_bin` and `resolved_actual_temp_c` (renamed to `label_actual_temp_c`) are populated entirely with `NaN`.
+>
+> **Impact:** 
+> - `m1_temp_regression` fails to train because `df[df[trainer.target_col].notna()]` has 0 rows, skipping training entirely.
+> - `m6_is_winning` and `m7_is_impossible` are trained on silently corrupted targets: because `winning_bin` is `NaN`, all rows evaluate to `label_is_winning = 0` and `label_is_impossible = 0`, corrupting model weights and inference behavior.
+>
+> **Acceptance D24:**
+> - Lowercase `market_type` in `res_df` returned from DuckDB before merging: `res_df["market_type"] = res_df["market_type"].str.lower()`.
+> - Add a unit test to verify that resolutions merge correctly with case-insensitive handling and that target labels (`label_actual_temp_c` and `label_is_winning`) are non-null for valid resolution rows.
+> - Verify that `train_cities.py` successfully trains `m1_temp_regression` (regression) with non-zero valid rows.
+
 ---
 
 ## Done / implemented (kept for traceability)

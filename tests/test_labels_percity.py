@@ -316,3 +316,42 @@ def test_city_label_idempotent():
         assert n3 == 0
         df2 = pd.read_parquet(gen.label_cache_path)
         pd.testing.assert_frame_equal(df1, df2)
+
+
+def test_city_label_resolutions_are_non_null():
+    """Ensure resolutions merge correctly and produce non-null label_actual_temp_c values."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / "testcity.db"
+        duckdb_dir = Path(tmpdir) / "duckdb"
+        feature_dir = Path(tmpdir) / "features"
+        label_dir = Path(tmpdir) / "labels"
+        registry_dir = Path(tmpdir) / "registry"
+
+        _make_rich_city_db(db_path, n_ticks=100)
+        
+        # Verify raw db has resolutions
+        conn = sqlite3.connect(str(db_path))
+        resolutions = conn.execute("SELECT * FROM resolutions").fetchall()
+        assert len(resolutions) > 0, "No resolutions in source DB"
+        conn.close()
+
+        DuckDBIngestor("testcity", db_path, duckdb_dir).ingest_city()
+        CityFeatureEngine(
+            "testcity", duckdb_dir / "testcity.duckdb", feature_dir, registry_dir
+        ).run()
+
+        gen = CityLabelGenerator(
+            "testcity",
+            duckdb_dir / "testcity.duckdb",
+            feature_dir,
+            label_dir,
+            registry_dir,
+        )
+        gen.run()
+
+        df = gen.get_cached_df()
+        assert not df.empty
+        
+        # Verify that resolutions actually merged and produced non-null actual temperatures
+        non_null_temps = df["label_actual_temp_c"].notna().sum()
+        assert non_null_temps > 0, "Resolutions failed to merge (D24 Case Mismatch)"

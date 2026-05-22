@@ -248,6 +248,7 @@ real slippage; D1–D15 Acceptances closeable.
 | **D21** (Registry empty-path / directory bypass) | **post-audit** | no | 🟢 DONE 2026-05-21 — `model_guard.py` checks for non-empty string and uses `is_file()` check; added dedicated unit tests; all model_guard tests green. |
 | **D22** (Unit mix in EEE `net_edge` calculation) | **post-audit** | no | 🟢 DONE 2026-05-21 — corrected `fusion.py` `net_edge` calculation to subtract absolute spread `(ba - bb)` instead of percentage spread ratio; added test parity assert; all green. |
 | **D23** (Midnight UTC timezone shift in Time Guard) | **post-audit** | no | 🟢 DONE 2026-05-22 — resolved hours_to_resolve calculations using local timezone midnight at end of target date |
+| **D24** (Case Mismatch in CityLabelGenerator) | **post-audit** | no | 🔴 Case mismatch on market_type keys between features and resolutions |
 
 > D16/D17 surfaced by the 2026-05-18 doc audit, NOT regressions of it
 > (proven: the 2 red tests fail identically at `87ea1c2`, pre-doc-work;
