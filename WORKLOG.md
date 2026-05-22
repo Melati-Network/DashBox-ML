@@ -17,6 +17,8 @@
   - **100% Success Rate**: Successfully trained all 305 models (6 models per city including `m1_temp_regression`, `m6_is_winning`, and `m7_is_impossible`) across 51/51 cities with zero skipped rows!
 - **Fixed Pytest Windows Permission Error**:
   - Resolved local test suite access failures on system Temp directory by configuring a custom pytest temp directory `--basetemp=.pytest_temp` in CLI execution.
+- **Added Pipeline Sterilization Documentation**:
+  - Added clean workspace sterilization and clean rebuild instructions inside the Operations section of README.md.
 
 ### Verification
 - Ran full local unit and integration test suite: `uv run pytest --basetemp=.pytest_temp` -> **414 passed, 32 warnings, 0 failed, 0 errors** in 92.48 seconds.

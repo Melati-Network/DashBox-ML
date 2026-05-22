@@ -157,6 +157,26 @@ then fill `VPS_SSH`, `VPS_DB_DIR`, … `scripts/.env` is gitignored; SSH key
 sync and prune share this file. Each tool has `--selftest` / `--dry-run`
 and a documented header.
 
+### Pipeline Sterilization & Clean Rebuild
+
+If you fix upstream data quality issues, resolve label/feature bugs, or need to ensure a completely clean pipeline execution state, you must **sterilize** the local workspace. 
+
+Running the sterilization utility removes all derived pipeline artifacts (DuckDB databases, Parquet feature/label caches, JSON registries, and trained model binaries) to guarantee no stale data or incorrect targets contaminate your rebuilt pipeline.
+
+```powershell
+# 1. Run a dry-run to see what will be targeted for deletion
+python scripts/sterilize_pipeline.py --dry-run
+
+# 2. Perform the sterilization (cleans cached DBs, features, labels, and models)
+python scripts/sterilize_pipeline.py
+
+# 3. Perform a clean rebuild of the entire pipeline
+python scripts/run_ingestion.py --config config/config.yaml --full
+python scripts/run_city_features.py --config config/config.yaml --full
+python scripts/run_city_labels.py --config config/config.yaml --full
+python scripts/train_cities.py --config config/config.yaml --force
+```
+
 > 📅 **Weekly routine** (delta sync + GATE + DuckDB ingest + verified
 > backup + self-gating VPS prune so the collector always has free disk and
 > the full history stays safe locally) — the complete unambiguous runbook
