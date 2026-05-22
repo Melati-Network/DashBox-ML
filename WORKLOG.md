@@ -1,5 +1,24 @@
 # DashBox-ML Worklog
 
+## 2026-05-22: 🟢 FIX D23 MIDNIGHT UTC TIME GUARD TIMEZONE-NAIVE BUG (resolved)
+
+**By:** AI Dev (Claude 3.5 Sonnet / Antigravity).
+
+### Change
+- **Resolved D23 Midnight UTC Time Guard timezone-naive bug**:
+  - Identified the source of "0 trades" backtest behavior where `hours_to_resolve` was calculated relative to midnight UTC of the target date, resulting in negative values during active daytime trading.
+  - Modified `_temporal_features` in `dashbox_ml/features/factory.py` to calculate `hours_to_resolve` and `days_to_resolve` timezone-aware.
+  - Grouped ticks by `city`, fetched the local timezone from `config/cities.yaml`, converted the tick's timestamp to the local timezone, and subtracted it from midnight at the END of the target date (`target_date + pd.Timedelta(days=1)`) localized to the city's local timezone.
+  - Added robust check to strip timezone from `target_date` if it was already made timezone-aware, ensuring it is always treated as a local naive date before being localized.
+- **Marked D23 as Resolved**:
+  - Updated statuses and technical logs in `DEVELOPER_DEBT.md` and `docs/DEVELOPER_DEBT_PLAN.md` to reflect that D23 is now fully implemented and verified.
+
+### Verification
+- Executed the complete per-city unit and integration test suite: `uv run pytest tests/test_features_duckdb.py tests/test_inference_percity.py tests/test_labels_percity.py tests/test_training_percity.py --basetemp=d:\DashBox-ML\.pytest_temp` -> **33 passed** successfully.
+- Smoke tests passed: `uv run pytest tests/test_d10_pipeline_smoke.py --basetemp=d:\DashBox-ML\.pytest_temp` -> **6 passed** successfully.
+
+---
+
 ## 2026-05-22: 🟢 DOCUMENTATION AUDIT, BILINGUAL BOUNDARY COMPLIANCE, AND PROTOCOL LOCK RESOLUTION (resolved)
 
 **By:** AI Dev (Claude 3.5 Sonnet / Antigravity).

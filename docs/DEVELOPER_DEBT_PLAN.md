@@ -247,6 +247,7 @@ real slippage; D1–D15 Acceptances closeable.
 | **D13.X.5.1** (forecast-window knob plumbing) | **1.5** | no (plumbing) / yes (decision → P4) | 🟢 DONE 2026-05-21 — `config/config.yaml` `inference.forecast_window_k: null` default-disabled; `fusion.py` adds `g_window` guard with NaN-forecast fail-safe + `fail_forecast_window` breakdown record. **D13.1 decision** (whether to use it) **stays post-D6**. 8/8 tests in `tests/test_d13_x_5_1_forecast_window.py` |
 | **D21** (Registry empty-path / directory bypass) | **post-audit** | no | 🟢 DONE 2026-05-21 — `model_guard.py` checks for non-empty string and uses `is_file()` check; added dedicated unit tests; all model_guard tests green. |
 | **D22** (Unit mix in EEE `net_edge` calculation) | **post-audit** | no | 🟢 DONE 2026-05-21 — corrected `fusion.py` `net_edge` calculation to subtract absolute spread `(ba - bb)` instead of percentage spread ratio; added test parity assert; all green. |
+| **D23** (Midnight UTC timezone shift in Time Guard) | **post-audit** | no | 🟢 DONE 2026-05-22 — resolved hours_to_resolve calculations using local timezone midnight at end of target date |
 
 > D16/D17 surfaced by the 2026-05-18 doc audit, NOT regressions of it
 > (proven: the 2 red tests fail identically at `87ea1c2`, pre-doc-work;

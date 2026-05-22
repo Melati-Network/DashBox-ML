@@ -216,8 +216,43 @@ class FeatureFactory:
         df["is_evening"] = ((hour >= 18) & (hour < 22)).astype(int)
         df["is_night"] = ((hour < 6) | (hour >= 22)).astype(int)
 
-        # Time to resolve (if target_date available)
-        if "target_date" in df.columns:
+        # Time to resolve (if target_date and city available)
+        if "target_date" in df.columns and "city" in df.columns:
+            import yaml
+            try:
+                # Load city timezone mappings
+                root_dir = Path(__file__).resolve().parents[2]
+                yaml_path = root_dir / "config" / "cities.yaml"
+                with open(yaml_path, "r") as f:
+                    cities_config = yaml.safe_load(f)
+                city_tz = {city: info["timezone"] for city, info in cities_config["cities"].items()}
+            except Exception as e:
+                logger.warning(f"Failed to load config/cities.yaml in FeatureFactory: {e}. Falling back to UTC.")
+                city_tz = {}
+
+            hours_res_series = pd.Series(np.nan, index=df.index, dtype=float)
+            days_res_series = pd.Series(np.nan, index=df.index, dtype=float)
+
+            for city_name, group in df.groupby("city"):
+                tz = city_tz.get(city_name, "UTC")
+                ts_local = group["timestamp"].dt.tz_convert(tz)
+                
+                # target_date is a local naive date. Local resolution time is local midnight at the END of the target date.
+                # E.g. target_date 2026-05-15 resolves at 2026-05-16 00:00:00 local time.
+                target_date_local = pd.to_datetime(group["target_date"])
+                if target_date_local.dt.tz is not None:
+                    target_date_local = target_date_local.dt.tz_localize(None)
+                resolve_dt_local = target_date_local + pd.Timedelta(days=1)
+                resolve_dt_local = resolve_dt_local.dt.tz_localize(tz, ambiguous="NaT", nonexistent="NaT")
+
+                time_diff = resolve_dt_local - ts_local
+                hours_res_series.loc[group.index] = time_diff.dt.total_seconds() / 3600.0
+                days_res_series.loc[group.index] = time_diff.dt.total_seconds() / 86400.0
+
+            df["hours_to_resolve"] = hours_res_series
+            df["days_to_resolve"] = days_res_series
+        elif "target_date" in df.columns:
+            # Fallback when city is absent
             target_dt = pd.to_datetime(df["target_date"], utc=True)
             df["hours_to_resolve"] = (target_dt - ts).dt.total_seconds() / 3600.0
             df["days_to_resolve"] = (target_dt - ts).dt.total_seconds() / 86400.0

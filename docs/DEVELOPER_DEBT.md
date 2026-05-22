@@ -1258,12 +1258,26 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 > - In `fusion.py`, change the subtraction in `net_edge` from `spread_pct` to the actual price-point spread `(ba - bb)`.
 > - Verify that all related tests pass and the engine no longer overpenalizes wide spreads.
 
+## D23 — Midnight UTC timezone shift in Time Guard 🟢 (resolved 2026-05-22)
+
+> **Context:** Surfaced during backtest debugging where US/local timezone markets exhibited zero trades.
+>
+> **Evidence:** In `FeatureFactory._temporal_features`, the resolution target time was naive UTC midnight of `target_date`. For cities with negative UTC offsets (e.g., Chicago, New York), active trading during the target date local hours occurred after UTC midnight of that date, resulting in negative `hours_to_resolve` and `days_to_resolve` values. This triggered the EEE Time Guard (`hours_to_resolve > min_hours_to_resolve`) to block 100% of trades.
+>
+> **Impact:** Suppressed all trading signals in negative-offset timezones, yielding "0 trades" in backtests for active local trading hours.
+>
+> **Acceptance D23:**
+> - Group ticks by `city`, retrieve the city's local timezone from `config/cities.yaml`, convert `timestamp` to local time, and calculate resolve time as local midnight at the END of the target date (`target_date + 1 day` localized to the city's timezone).
+> - Add timezone-stripping defensive parsing to handle cases where DuckDB engine parses target date as tz-aware UTC.
+> - Verify all temporal tests, per-city pipelines, DuckDB, inference, and training tests pass green.
+
 ---
 
 ## Done / implemented (kept for traceability)
 
 - ✅ **D21** Registry empty-path / directory bypass in `model_guard.py` fixed by using `is_file()` and explicit empty guards, with unit tests.
 - ✅ **D22** Unit mix in EEE `net_edge` calculation corrected by subtracting absolute spread `(ba - bb)` rather than `spread_pct`, with unit tests.
+- ✅ **D23** Midnight UTC timezone shift in Time Guard resolved by performing timezone-aware calculations of `hours_to_resolve` / `days_to_resolve` based on target city's timezone configuration, with robust timezone-stripping defensive parsing, verified green across test suite.
 - ✅ Training crash fixes (`itertools.chain`, multiclass `log_loss`).
 - ✅ Column label-leak guard (`LEAK_COLS` exact-name + tripwire) — audit §1–§6.
 - ✅ Group-disjoint purged split (`training.group_split`) — audit §8.
