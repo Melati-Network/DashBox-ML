@@ -1,5 +1,19 @@
 # DashBox-ML Worklog
 
+## 2026-05-22: 🟢 ADD PIPELINE STERILIZATION SCRIPT (resolved)
+
+**By:** AI Dev (Claude 3.5 Sonnet / Antigravity).
+
+### Change
+- **Created Automatic Sterilization Script** (`scripts/sterilize_pipeline.py`):
+  - Designed an automated utility to clean all derived, stale pipeline and model artifacts (DuckDB databases, Parquet feature/label caches, JSON ingestion/processing registries, and trained model folders).
+  - Preserves necessary layout files (like `models/.gitkeep`) to maintain Git tracking structure.
+  - Equipped with a `--dry-run` flag to safely inspect targeted files before performing any destructive file system operations.
+  - Added robust directory cleaning logic utilizing `shutil.rmtree` and `Path.unlink` with defensive error handling for active/locked processes.
+
+### Verification
+- Tested the tool via `--dry-run`: `uv run python scripts/sterilize_pipeline.py --dry-run` -> **Successfully planned the safe removal** of all 51 stale DuckDBs, Parquet caches, and trained models while preserving `.gitkeep`.
+
 ## 2026-05-22: 🟢 FIX D23 MIDNIGHT UTC TIME GUARD TIMEZONE-NAIVE BUG (resolved)
 
 **By:** AI Dev (Claude 3.5 Sonnet / Antigravity).
