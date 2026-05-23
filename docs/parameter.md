@@ -17,8 +17,8 @@ The collector stores data across 8 distinct database tables. Below is every colu
 
 | Column | Used by ML? | Used as / Technical Rationale |
 |---|---|---|
-| `best_bid`, `best_ask` | ⚠️ Indirect | Top-of-book levels are **not** fed directly to avoid target circularity in outcome models (predicting a price from the price itself). Cleaned into `mid_price`, `spread`, and `spread_pct`. |
-| `bid_depth`, `ask_depth` | ⚠️ Indirect | Transformed into liquidity shape metrics: `depth_imbalance`, `book_imbalance`, `bid_ask_ratio`, and `volume_proxy`. Raw scalars are discarded. |
+| `best_bid`, `best_ask` | ⚠️ Indirect | Top-of-book levels are **not** fed directly to avoid target circularity in outcome models (predicting a price from the price itself). Cleaned into `mid_price`, `spread`, and `spread_pct`. Filtered by **D25** spread filter ($0.0 < \text{spread} \le 0.80$) to strip out locked books and extreme price noise. |
+| `bid_depth`, `ask_depth` | ⚠️ Indirect | Transformed into liquidity shape metrics: `depth_imbalance`, `book_imbalance`, `bid_ask_ratio`, and `volume_proxy`. Raw scalars are discarded. `bid_ask_ratio` is capped to `[0.1, 10.0]` under **D25** to neutralize depth spoofing walls. |
 | `bids_json`, `asks_json` | ⏳ D18-gated | Raw depth ladders are too heavy for direct training. Extracted into compact L2 scalars under **D11** (`l2_*`). Gated **OFF** until D6 to prevent overfitting on limited samples, but fully scaffolded and tested. |
 | `side` | ⏳ D18-gated | The aligner extracts the `YES` side by default. **D12.4** specifies a `no_side` contract group (`no_mid`, `no_spread`, `no_is_dead_quote`). Fully scaffolded, gated **OFF** until D6. |
 | `token_id`, `bin` | ➖ Key | `token_id` is an identifier (no signal). `bin` is a core structural feature (temperature bin geometry). |

@@ -55,6 +55,7 @@ Derived, read-only side datasets (memory-bounded, incremental):
   `maker_fill_band()` (D11.5, explicit optimistic/pessimistic
   assumption) → `data/orderbook_features/*.parquet`. Raw
   `bids_json`/`asks_json` never leave the extractor.
+- **Market Manipulation Defense (D25)** — Enforces strict spread filtering ($0.0 < \text{spread} \le 0.80$) in `CityFeatureEngine` alignment query and depth imbalance capping (`bid_ask_ratio` capped to `[0.1, 10.0]`) in `FeatureFactory` to defend machine learning features against high-frequency circular wash-trading (locked books) and spoofing walls. Ingestion also exposes the `ticks_hourly_resampled` view in DuckDB.
 
 ## 2. Feature & model inventory (Control Center)
 

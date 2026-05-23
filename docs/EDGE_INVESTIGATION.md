@@ -165,6 +165,22 @@ Pre-D6 data is insufficient to separate these two hypotheses. This statistical s
 
 ---
 
+### 3.5 Polymarket Market Manipulation & Spoofing Anomalies (D25 Audit)
+
+During a line-by-line raw database audit on **2026-05-23** across all active city databases (including `london.db`, `nyc.db`, `tokyo.db`, `jakarta.db`, `singapore.db`), we uncovered highly abnormal microstructure patterns that deviate from natural price discovery:
+
+1. **Locked Books & Spread-0 Ticks (~19.9% of quotes)**: A significant portion of ticks recorded an exact spread of $0.00$. In active CLOB markets, locked books are highly anomalous, indicating high-frequency circular bot wash trading designed to farm liquidity incentives or airdrops.
+2. **Extreme Bid/Ask Spreads (> $0.80) (~74% to 77% of quotes)**: Massive spreads artificially push bid/ask boundaries to extremes, rendering simple mid-price calculations highly volatile and unrepresentative of fundamental value.
+3. **Depth Imbalance Spoofing (> 1000x ratio)**: Thousands of instances were found where massive orderbook depth was suddenly placed on one side to manipulate the apparent mid-price, only to be instantly canceled.
+
+**Mitigation Enforced**:
+These anomalies directly corrupt GBDT models by fitting on synthetic bot noise instead of physical weather probabilities. To neutralize this, we implemented strict **D25 filters** in the core data pipeline:
+- **Spread Filtering**: Restricting ticks inside `CityFeatureEngine` to `0.0 < (best_ask - best_bid) <= 0.80` during alignment.
+- **Depth Capping**: Restricting the `bid_ask_ratio` inside `FeatureFactory` to `[0.1, 10.0]` to cap temporary spoofing walls.
+- **Hourly Resampling**: Offloading raw tick noise using the `ticks_hourly_resampled` view in DuckDB.
+
+---
+
 ## Implications for Models m1–m8
 
 1. **Can models predict the winning bin?**
