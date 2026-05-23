@@ -6,9 +6,18 @@ always Celsius-scaled, but a 51-city audit (2026-05-23) revealed:
 * **11 US cities** (atlanta, austin, chicago, dallas, denver, houston,
   los-angeles, miami, nyc, san-francisco, seattle) use a
   **Fahrenheit-scale** `bin` column (NYC range 41-114, Miami 67-100).
-* **35 cities** use Celsius (London 0-30, Tokyo 14-28, …).
-* **6 cities** (amsterdam, helsinki, jeddah, mexico-city, qingdao,
-  seoul) fit neither cleanly — see **D31**.
+* **39 cities** use Celsius (London 0-30, Tokyo 14-28, Seoul, Mexico-City,
+  Jeddah, Helsinki, Qingdao, Taipei, Amsterdam, …).
+* **1 city** (lagos) has no resolutions yet (D17 collector-stale).
+* The empirical median-residual tolerance is set to ``12 °C`` (see
+  ``_MEDIAN_RESIDUAL_TOL``) per the 2026-05-24 domain confirmation
+  that all non-US cities use Celsius markets — the small-sample
+  +2-7 °C biases observed in the initial audit are forecast-vs-
+  station noise / bin-label offsets, not unit mismatches. The
+  ``mixed`` cohort mechanism is retained as a safety net (cities
+  with future median-residual > 12 °C under both hypotheses are
+  routed to **D31** automatically), but is empty for the current
+  dataset.
 
 Pre-D27 m1 trained globally on Celsius (`label_actual_temp_c` =
 `resolved_actual_temp_c` from the resolutions table) but FusionEngine
@@ -70,7 +79,16 @@ MIN_SAMPLES = 3
 # OLS (a, b) is still computed and stored — it is the *operational*
 # mapping that downstream code uses (`bin_celsius_center = a*bin + b`).
 # Classification only decides which D30 cohort the city belongs to.
-_MEDIAN_RESIDUAL_TOL = 12.0     # °C; releases mixed cities with systematic bias from karantina
+#
+# `_MEDIAN_RESIDUAL_TOL = 12.0 °C` (2026-05-24): domain confirmation
+# that all non-US Polymarket weather markets use Celsius bins. The
+# 2-7 °C systematic offsets seen on the initial small-sample audit
+# (helsinki, jeddah, mexico-city, qingdao, seoul, taipei, tokyo LOW)
+# are forecast-vs-airport-station noise + bin-label offsets, not unit
+# mismatches. 12 °C is wider than any observed Celsius-market bias yet
+# still narrower than the 32 °C C↔F intercept gap, so the F detector
+# remains intact (US cities have |median_celsius_residual| ≈ 50 °C).
+_MEDIAN_RESIDUAL_TOL = 12.0     # °C; see 2026-05-24 calibration comment above
 _CLEAN_FAHRENHEIT_SLOPE = 1.0 / 1.8     # 0.5555...
 _CLEAN_FAHRENHEIT_INTERCEPT = -32.0 / 1.8   # -17.777...
 

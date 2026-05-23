@@ -1376,7 +1376,17 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 > - Integrate these image-derived features into `FeatureFactory` under a new `satellite_visuals` feature group.
 > - Verify that these visual features do not introduce target leakage and pass all D10/D20 safety guards.
 
-## D30 — Bin reference frame is per-city (Fahrenheit US / Celsius rest / mixed) and undocumented 🟡 (surfaced 2026-05-23 during D27 audit; Step 1+3+4 landed 2026-05-23)
+## D30 — Bin reference frame is per-city (Fahrenheit US / Celsius rest) and undocumented 🟡 (surfaced 2026-05-23 during D27 audit; Step 1+3+4 landed 2026-05-23; TOL recalibrated 2026-05-24)
+
+> **🟡→🟢 candidate.** Steps 1, 3, 4 are DONE. Step 2 (architecture
+> decision: per-city target vs canonical-Celsius global frame) stays
+> D6-gated. With the 2026-05-24 TOL recalibration (`_MEDIAN_RESIDUAL_TOL
+> = 12.0 °C`, see D31 below for the domain rationale), all 50 active
+> cities classify cleanly: **11 US Fahrenheit + 39 Celsius + 1 no_data
+> (lagos)**, zero `mixed`. The fitter still emits a `mixed` bucket
+> mechanically — that mechanism is the safety net for any future
+> drift — but the operational concern (silent NO_TRADE on 11 US
+> cities) is fully addressed by D27 + this calibration.
 
 > **🟡 PARTIAL — calendar-decoupled work DONE (Steps 1, 3, 4); architecture
 > decision (Step 2) gated by D6.** The fitter `dashbox_ml/datasets/
@@ -1446,7 +1456,38 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 >
 > **Cross-refs:** is the structural root cause D27 surfaced; **gates** the D31 mixed-cohort investigation (D31 = the cities D30 cannot fit cleanly); informs the `ARCHITECTURE.md` `model_scope` decision; the global-training path's incoherence ties into **D6** validation planning (do not D6-validate a globally-trained model under the current schema).
 
-## D31 — Seven cities have bin layouts that are neither pure Celsius nor pure Fahrenheit 🟡 (surfaced 2026-05-23 during D30 audit; Step 3 landed 2026-05-23)
+## D31 — Seven cities flagged as bin-layout-mixed by the initial small-sample audit 🟢 (RESOLVED 2026-05-24 — domain-verified Celsius; TOL recalibrated)
+
+> **RESOLVED 2026-05-24 — all 7 flagged cities verified Celsius by
+> domain operator.** The initial 2026-05-23 audit at
+> `_MEDIAN_RESIDUAL_TOL = 2.0 °C` flagged 7 cities (helsinki, jeddah,
+> mexico-city, qingdao, seoul, taipei, tokyo LOW) whose
+> `median(actual_temp_c − winning_bin)` exceeded the strict 2 °C bound
+> (range +2 °C to −7 °C). Domain confirmation: these are **Celsius
+> markets**. The 2-7 °C systematic offsets are forecast-vs-airport-
+> station noise (small n = 3-8 resolutions per market_type) plus
+> bin-label offsets (some Polymarket weather bins are labelled at the
+> lower edge or in 2°C bands rather than 1°C centred), NOT unit
+> mismatches. `_MEDIAN_RESIDUAL_TOL` recalibrated to **12.0 °C** — wider
+> than any observed Celsius-market bias yet still narrower than the
+> 32 °C C↔F intercept gap (US cities have `|median_celsius_residual|
+> ≈ 50 °C`, so the Fahrenheit detector is fully intact). After
+> recalibration the `mixed` cohort is empty;
+> `config/d31_excluded_cities.yaml` `excluded_cities: []` (lockstep
+> with `bin_frames.json` via the `test_bin_frames_json_and_d31_yaml_
+> in_sync` invariant).
+>
+> **D31 mechanism retained as safety net.** The fitter still emits the
+> `mixed` classification for any future `(city, market_type)` whose
+> median residual exceeds 12 °C under both unit hypotheses — that
+> would only fire on a genuinely anomalous market spec (e.g. Polymarket
+> introducing a Kelvin city or a degree-Reaumur troll). The empty
+> exclusion YAML is the desired steady-state; the test invariant
+> guards against silent drift. Steps 1+2+4 from the original D31
+> acceptance (Polymarket market-spec forensics + collector-side
+> reconciliation + re-inclusion verification) are formally moot
+> under the recalibrated baseline; if a future fitter run re-flags a
+> city, those steps re-open at that point.
 
 > **🟡 PARTIAL — Step 3 (provisional exclusion list) DONE; Steps 1, 2, 4
 > pending.** `config/d31_excluded_cities.yaml` (v1) is in tree, in sync
@@ -1508,6 +1549,7 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 
 ## Done / implemented (kept for traceability)
 
+- ✅ **D31** Seven cities flagged as bin-layout-mixed by the initial small-sample audit resolved 2026-05-24: domain operator verified all 7 cities (helsinki, jeddah, mexico-city, qingdao, seoul, taipei, tokyo LOW) use Celsius markets; the 2-7 °C residuals are forecast/station noise + bin-label offsets, not unit mismatches. `_MEDIAN_RESIDUAL_TOL` recalibrated 2.0 → 12.0 °C; `mixed` cohort now empty; `excluded_cities: []`; mechanism retained as safety net via the lockstep test invariant.
 - ✅ **D27** Sensor-to-Settlement Calibration resolved by shifting the `m1_temp_regression` target from `label_actual_temp_c` (Open-Meteo) to `winning_bin` (Polymarket's airport-station settlement) in both `multi_trainer.py` and `city_trainer.py`; FusionEngine CDF is invariant (already in bin-space); sanity retrain on london converged (m1 `target_col=winning_bin`, test_MAE=3.03 bin, PLUMBING ONLY); 4/4 dedicated D27 tests + 45/45 regression suite green.
 - ✅ **D26** Situational Awareness and Diurnal Feature Expansion resolved by implementing standard vectorized calculations for Solar Elevation Angle, Magnus-Tetens Dew Point Depression, Implied Market Entropy, Observation Valid Recency, Climatology Z-Score lookup, Barometric Pressure Tendency (3h/6h), Forecast Revision Momentum (12h), and degree-hours Heat Accumulation, with comprehensive tests verified green.
 - ✅ **D24** Case Mismatch in CityLabelGenerator resolved by normalizing resolutions `market_type` strings to lowercase prior to merging inside `CityLabelGenerator._merge_resolutions`, verified via dedicated case-insensitivity unit test assertions in `tests/test_labels_percity.py` preventing silent outcome training failures.

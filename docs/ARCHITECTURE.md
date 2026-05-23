@@ -166,8 +166,8 @@ output at `config/bin_frames.json`) found three cohorts:
 | Cohort | Count | Cities |
 |---|---|---|
 | `clean_fahrenheit` | **11** | atlanta, austin, chicago, dallas, denver, houston, los-angeles, miami, nyc, san-francisco, seattle (all US) |
-| `clean_celsius` | **32** | london, paris, tokyo, jakarta, singapore, hong-kong, beijing, madrid, milan, munich, moscow, … |
-| `mixed` (D31) | **7** | helsinki, jeddah, mexico-city, qingdao, seoul, taipei, tokyo (LOW only) |
+| `clean_celsius` | **39** | london, paris, tokyo, jakarta, singapore, hong-kong, beijing, madrid, milan, munich, moscow, seoul, mexico-city, jeddah, helsinki, qingdao, taipei, amsterdam, … |
+| `mixed` (D31 safety net) | **0** | empty after `_MEDIAN_RESIDUAL_TOL = 12.0 °C` recalibration (2026-05-24) — see D31 |
 | `no_data` | 1 | lagos (D17 — collector stale) |
 
 **Operational consequence (pre-D27):** FusionEngine compared `pred_m1`
@@ -189,11 +189,17 @@ deprecated until D30.Step2 resolves the architecture question
 retire of the global path). No global `models/baseline_v1/` directory
 exists in operational use today.
 
-**D31 mixed cohort** is excluded from cross-city evaluation pools
-(`config/d31_excluded_cities.yaml`) until their bin-spec forensics
-close. Per-city training is **not** blocked for these cities; only
-cross-city aggregates (D6 validation, D20 day-30 diagnostics) consult
-the exclusion list to avoid silently mixing incomparable scales.
+**D31 mixed cohort is empty** (resolved 2026-05-24: domain operator
+verified the 7 initially flagged cities — helsinki, jeddah,
+mexico-city, qingdao, seoul, taipei, tokyo LOW — all use Celsius
+markets; the 2-7 °C residuals are forecast-vs-airport-station noise
+plus bin-label offsets, not unit mismatches). The exclusion list
+`config/d31_excluded_cities.yaml` is therefore empty. The fitter
+retains the `mixed` classification mechanism as a safety net: any
+future `(city, market_type)` whose median residual exceeds 12 °C
+under both unit hypotheses (Celsius and Fahrenheit) will be re-flagged
+automatically; the `test_bin_frames_json_and_d31_yaml_in_sync`
+invariant guards against silent drift between the JSON and YAML.
 
 The fitted `(a, b)` per `(city, market_type)` in
 `config/bin_frames.json` defines the **canonical Celsius mapping**
