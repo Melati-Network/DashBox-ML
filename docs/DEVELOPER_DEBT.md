@@ -1306,7 +1306,7 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 > - Cap depth imbalance metrics (e.g. max 10x ratio) to neutralize the impact of temporary spoofing walls.
 > - Add unit tests verifying that these filters and resamplings correctly clean and stabilize feature columns against synthetic spoofing and wash trading ticks.
 
-## D26 — Situational Awareness and Diurnal Feature Expansion 🔴
+## D26 — Situational Awareness and Diurnal Feature Expansion 🟢 (resolved 2026-05-23)
 
 > **Context:** Surfaced during the 2026-05-23 feature and meteorological audit. GBDT models require direct thermodynamic limits, forecast trends, and behavioral anchors to improve sub-bin peak temperature prediction.
 >
@@ -1331,6 +1331,7 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 
 ## Done / implemented (kept for traceability)
 
+- ✅ **D26** Situational Awareness and Diurnal Feature Expansion resolved by implementing standard vectorized calculations for Solar Elevation Angle, Magnus-Tetens Dew Point Depression, Implied Market Entropy, Observation Valid Recency, Climatology Z-Score lookup, Barometric Pressure Tendency (3h/6h), Forecast Revision Momentum (12h), and degree-hours Heat Accumulation, with comprehensive tests verified green.
 - ✅ **D24** Case Mismatch in CityLabelGenerator resolved by normalizing resolutions `market_type` strings to lowercase prior to merging inside `CityLabelGenerator._merge_resolutions`, verified via dedicated case-insensitivity unit test assertions in `tests/test_labels_percity.py` preventing silent outcome training failures.
 - ✅ **D25** Polymarket Market Manipulation and Anomaly Mitigation resolved by implementing a standard 1-hour resampled ticks view `ticks_hourly_resampled` in DuckDB, applying strict spread filters (`spread > 0` and `spread <= 0.80`) in the core `CityFeatureEngine` aligned query, capping depth imbalance ratio (`bid_ask_ratio`) to `[0.1, 10.0]` in `FeatureFactory`, and adding robust integration tests.
 - ✅ **D21** Registry empty-path / directory bypass in `model_guard.py` fixed by using `is_file()` and explicit empty guards, with unit tests.

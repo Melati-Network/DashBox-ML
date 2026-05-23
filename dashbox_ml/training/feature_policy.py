@@ -114,13 +114,13 @@ FEATURE_GROUPS: Dict[str, Dict] = {
     },
     "obs_provenance": {
         "description": "D18 observation data-quality signal: sensor source "
-                       "(NOAA vs Open-Meteo have different lag regimes) + "
-                       "observation recency. Known at obs time, not "
-                       "post-resolution, no contract price → LEAK-SAFE for "
-                       "every model role.",
+                       "(NOAA vs Open-Meteo have different lag regimes). "
+                       "Known at obs time, not post-resolution, no contract "
+                       "price → LEAK-SAFE for every model role. Note: "
+                       "obs_valid_recency_min was promoted to core always-on "
+                       "feature in D26.",
         "allowed_for": {ROLE_OUTCOME, ROLE_RETURN},  # every role
-        "columns": {"obs_src_noaa", "obs_src_openmeteo",
-                    "obs_src_other", "obs_valid_recency_min"},
+        "columns": {"obs_src_noaa", "obs_src_openmeteo", "obs_src_other"},
     },
 }
 

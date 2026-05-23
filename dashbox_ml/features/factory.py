@@ -1,5 +1,6 @@
 """Feature Factory v1: transform aligned+labeled data into model-ready features."""
 
+import json
 import logging
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -8,6 +9,62 @@ import pandas as pd
 import numpy as np
 
 logger = logging.getLogger(__name__)
+
+CITY_COORDINATES = {
+    "amsterdam": {"lat": 52.3676, "lon": 4.9041},
+    "ankara": {"lat": 39.9334, "lon": 32.8597},
+    "atlanta": {"lat": 33.7490, "lon": -84.3880},
+    "austin": {"lat": 30.2672, "lon": -97.7431},
+    "beijing": {"lat": 39.9042, "lon": 116.4074},
+    "buenos-aires": {"lat": -34.6037, "lon": -58.3816},
+    "busan": {"lat": 35.1796, "lon": 129.0756},
+    "cape-town": {"lat": -33.9249, "lon": 18.4241},
+    "chengdu": {"lat": 30.5728, "lon": 104.0668},
+    "chicago": {"lat": 41.8781, "lon": -87.6298},
+    "chongqing": {"lat": 29.5630, "lon": 106.5516},
+    "dallas": {"lat": 32.7767, "lon": -96.7970},
+    "denver": {"lat": 39.7392, "lon": -104.9903},
+    "guangzhou": {"lat": 23.1291, "lon": 113.2644},
+    "helsinki": {"lat": 60.1699, "lon": 24.9384},
+    "hong-kong": {"lat": 22.3193, "lon": 114.1694},
+    "houston": {"lat": 29.7604, "lon": -95.3698},
+    "indianapolis": {"lat": 39.7684, "lon": -86.1581},
+    "istanbul": {"lat": 41.0082, "lon": 28.9784},
+    "jakarta": {"lat": -6.2088, "lon": 106.8456},
+    "jeddah": {"lat": 21.5433, "lon": 39.1728},
+    "johannesburg": {"lat": -26.2041, "lon": 28.0473},
+    "karachi": {"lat": 24.8607, "lon": 67.0011},
+    "kuala-lumpur": {"lat": 3.1390, "lon": 101.6869},
+    "lagos": {"lat": 6.5244, "lon": 3.3792},
+    "london": {"lat": 51.5074, "lon": -0.1278},
+    "los-angeles": {"lat": 34.0522, "lon": -118.2437},
+    "lucknow": {"lat": 26.8467, "lon": 80.9462},
+    "madrid": {"lat": 40.4168, "lon": -3.7038},
+    "manila": {"lat": 14.5995, "lon": 120.9842},
+    "mexico-city": {"lat": 19.4326, "lon": -99.1332},
+    "miami": {"lat": 25.7617, "lon": -80.1918},
+    "milan": {"lat": 45.4642, "lon": 9.1900},
+    "moscow": {"lat": 55.7558, "lon": 37.6173},
+    "munich": {"lat": 48.1351, "lon": 11.5820},
+    "nyc": {"lat": 40.7128, "lon": -74.0060},
+    "panama-city": {"lat": 8.9824, "lon": -79.5199},
+    "paris": {"lat": 48.8566, "lon": 2.3522},
+    "qingdao": {"lat": 36.0671, "lon": 120.3826},
+    "san-francisco": {"lat": 37.7749, "lon": -122.4194},
+    "sao-paulo": {"lat": -23.5505, "lon": -46.6333},
+    "seattle": {"lat": 47.6062, "lon": -122.3321},
+    "seoul": {"lat": 37.5665, "lon": 126.9780},
+    "shanghai": {"lat": 31.2304, "lon": 121.4737},
+    "shenzhen": {"lat": 22.5431, "lon": 114.0579},
+    "singapore": {"lat": 1.3521, "lon": 103.8198},
+    "taipei": {"lat": 25.0330, "lon": 121.5654},
+    "tel-aviv": {"lat": 32.0853, "lon": 34.7818},
+    "tokyo": {"lat": 35.6762, "lon": 139.6503},
+    "toronto": {"lat": 43.6532, "lon": -79.3832},
+    "warsaw": {"lat": 52.2297, "lon": 21.0122},
+    "wellington": {"lat": -41.2865, "lon": 174.7762},
+    "wuhan": {"lat": 30.5928, "lon": 114.3055}
+}
 
 
 class FeatureFactory:
@@ -36,6 +93,18 @@ class FeatureFactory:
         missing = [c for c in required if c not in df.columns]
         if missing:
             raise ValueError(f"Missing required columns: {missing}")
+
+        # Derive base columns early to satisfy batched rolling feature dependencies
+        df["mid_price"] = (df["best_bid"] + df["best_ask"]) / 2.0
+        if "obs_temp" in df.columns:
+            df["obs_temp_above_15"] = np.maximum(0.0, df["obs_temp"] - 15.0)
+        else:
+            df["obs_temp_above_15"] = 0.0
+
+        ecmwf = df.get("fc_ecmwf_peak", pd.Series(np.nan, index=df.index))
+        gfs = df.get("fc_gfs_peak", pd.Series(np.nan, index=df.index))
+        icon = df.get("fc_icon_peak", pd.Series(np.nan, index=df.index))
+        df["fc_consensus"] = pd.concat([ecmwf, gfs, icon], axis=1).mean(axis=1, skipna=True)
 
         if self.enabled.get("price_microstructure", True):
             df = self._price_microstructure(df)
@@ -96,6 +165,13 @@ class FeatureFactory:
         # Volume proxy = depth * mid_price
         df["volume_proxy"] = total_depth * df["mid_price"]
 
+        # Calculate implied market entropy across bins for a city at each timestamp (D26)
+        overround = df.groupby(["city", "timestamp"])["mid_price"].transform("sum").clip(lower=0.01)
+        prob = (df["mid_price"] / overround).clip(lower=1e-5, upper=1.0)
+        entropy_terms = -prob * np.log2(prob)
+        df["market_implied_entropy"] = entropy_terms
+        df["market_implied_entropy"] = df.groupby(["city", "timestamp"])["market_implied_entropy"].transform("sum")
+
         return df
 
     # ------------------------------------------------------------------ #
@@ -119,6 +195,30 @@ class FeatureFactory:
         # Pressure trend
         # Observation recency (inverse of lag)
         df["obs_recency"] = 1.0 / (df.get("obs_lag_minutes", pd.Series(1.0, index=df.index)).clip(lower=1.0))
+
+        # D26: Dew Point Depression using Magnus-Tetens approximation
+        if "obs_temp" in df.columns and "obs_humidity" in df.columns:
+            t = df["obs_temp"].astype(float)
+            rh = df["obs_humidity"].astype(float).clip(0.1, 100.0)
+            gamma = (17.27 * t) / (237.7 + t) + np.log(rh / 100.0)
+            dew_point = (237.7 * gamma) / (17.27 - gamma)
+            df["dew_point_depression"] = (t - dew_point).clip(lower=0.0)
+        else:
+            df["dew_point_depression"] = np.nan
+
+        # D26: Observation valid time recency in minutes
+        if "obs_valid_time" in df.columns:
+            valid_t = pd.to_datetime(df["obs_valid_time"], utc=True, errors="coerce")
+            ts = pd.to_datetime(df["timestamp"], utc=True)
+            df["obs_valid_recency_min"] = ((ts - valid_t).dt.total_seconds() / 60.0).clip(lower=0.0)
+        else:
+            df["obs_valid_recency_min"] = np.nan
+
+        # D26: Degree-hours temperature base for heat accumulation
+        if "obs_temp" in df.columns:
+            df["obs_temp_above_15"] = np.maximum(0.0, df["obs_temp"] - 15.0)
+        else:
+            df["obs_temp_above_15"] = 0.0
 
         return df
 
@@ -172,8 +272,34 @@ class FeatureFactory:
         # Interaction: forecast disagreement x spread
         df["fc_disagreement_x_spread"] = df["fc_disagreement"] * df["spread_pct"]
 
-        # Climatology z-score (placeholder — skip if no climatology table)
-        df["climatology_zscore"] = np.nan
+        # D26: Climatology Z-Score Lookup from config/climatology.json
+        clima_path = Path(__file__).resolve().parents[2] / "config" / "climatology.json"
+        clima = {}
+        if clima_path.exists():
+            try:
+                with open(clima_path, "r") as f:
+                    clima = json.load(f)
+            except Exception as e:
+                logger.warning(f"Could not load climatology config: {e}")
+
+        means = pd.Series(np.nan, index=df.index)
+        stds = pd.Series(np.nan, index=df.index)
+        
+        for city_name, group in df.groupby("city"):
+            if city_name in clima:
+                m_nums = group["timestamp"].dt.month.astype(str)
+                c_map = clima[city_name]
+                g_means = m_nums.map(lambda m: c_map.get(m, {}).get("mean", np.nan))
+                g_stds = m_nums.map(lambda m: c_map.get(m, {}).get("std", np.nan))
+                means.loc[group.index] = g_means.values
+                stds.loc[group.index] = g_stds.values
+
+        obs_temp = df.get("obs_temp", pd.Series(np.nan, index=df.index))
+        df["climatology_zscore"] = np.where(
+            stds > 0.0,
+            (obs_temp - means) / stds,
+            np.nan
+        )
 
         return df
 
@@ -217,6 +343,25 @@ class FeatureFactory:
         df["is_afternoon"] = ((hour >= 12) & (hour < 18)).astype(int)
         df["is_evening"] = ((hour >= 18) & (hour < 22)).astype(int)
         df["is_night"] = ((hour < 6) | (hour >= 22)).astype(int)
+
+        # D26: Vectorized Solar Elevation Angle Calculation
+        lat_dict = {c: coord["lat"] for c, coord in CITY_COORDINATES.items()}
+        lon_dict = {c: coord["lon"] for c, coord in CITY_COORDINATES.items()}
+        df["latitude"] = df["city"].astype(str).map(lat_dict)
+        df["longitude"] = df["city"].astype(str).map(lon_dict)
+
+        doy_f = day_of_year.astype(float)
+        delta_deg = 23.45 * np.sin(360.0 / 365.0 * (doy_f - 80.0) * np.pi / 180.0)
+        delta_rad = delta_deg * np.pi / 180.0
+
+        h_deg = (hour + df["longitude"] / 15.0 - 12.0) * 15.0
+        h_rad = h_deg * np.pi / 180.0
+
+        lat_rad = df["latitude"] * np.pi / 180.0
+
+        sin_elev = np.sin(lat_rad) * np.sin(delta_rad) + np.cos(lat_rad) * np.cos(delta_rad) * np.cos(h_rad)
+        sin_elev = np.clip(sin_elev, -1.0, 1.0)
+        df["solar_elevation_angle"] = np.arcsin(sin_elev) * 180.0 / np.pi
 
         # Time to resolve (if target_date and city available)
         if "target_date" in df.columns and "city" in df.columns:
@@ -335,10 +480,13 @@ class FeatureFactory:
                 ("obs_temp", "obs_velocity_3h", "3h", "slope"),
                 ("obs_temp", "obs_acceleration", "1h", "diff_velocity"),
                 ("obs_pressure", "pressure_trend_6h", "6h", "diff"),
+                ("obs_pressure", "pressure_trend_3h", "3h", "diff"),
+                ("obs_temp_above_15", "heat_accumulation_6h", "6h", "sum"),
             ])
         if self.enabled.get("forecast", True):
             rolling_specs.extend([
                 ("fc_consensus", "fc_trend_3h", "3h", "diff"),
+                ("fc_consensus", "fc_revision_momentum", "12h", "diff"),
             ])
 
         # Filter to specs where source column exists
@@ -362,6 +510,8 @@ class FeatureFactory:
                     rolled = vals.rolling(window, min_periods=2).mean()
                 elif agg == "std":
                     rolled = vals.rolling(window, min_periods=2).std()
+                elif agg == "sum":
+                    rolled = vals.rolling(window, min_periods=1).sum()
                 elif agg == "slope":
                     rolled = self._fast_time_slope(vals, ts_index, window)
                 elif agg == "diff":

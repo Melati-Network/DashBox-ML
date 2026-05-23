@@ -67,15 +67,14 @@ so an exploration session is reproducible from the audit log alone.
 
 | Group key (`features.enabled_groups.*`) | Type | Source columns (representative) | Allowed model roles | Default | D-debt status |
 |---|---|---|---|---|---|
-| `price_microstructure` | YES-side L1 contract price | `best_bid`, `best_ask`, `bid_depth`, `ask_depth`, `mid_price`, `spread`, `spread_pct`, `depth_imbalance`, `price_velocity_1h`, `price_volatility_1h`, `price_vs_fc`, `obs_vel_x_price_vel` | **return only** (m3/m4/m5/m8) — D4 firewall | **ON** | Validated structural |
-| `weather` | Observation | `obs_temp`, `obs_humidity`, `obs_wind_kph`, `obs_apparent_temp_c`, `obs_cloudcover`, `obs_radiation`, `obs_precipitation`, `obs_pressure` | all | **ON** | Validated structural |
-| `forecast` | Forecast multi-model | `fc_ecmwf_peak`, `fc_gfs_peak`, `fc_icon_peak`, `fc_peak_hour`, `fc_low_peak_hour`, `fc_run_hour`, `fc_age_hours`, `fc_lag_hours`, `fc_hourly_*` | all | **ON** | Validated structural |
-| `cross_context` | Cross-bin / cross-city | bin-distance to forecast, peer-city deltas | all | **ON** | Validated structural |
+| `price_microstructure` | YES-side L1 contract price | `best_bid`, `best_ask`, `bid_depth`, `ask_depth`, `mid_price`, `spread`, `spread_pct`, `depth_imbalance`, `price_velocity_1h`, `price_volatility_1h`, `price_vs_fc`, `obs_vel_x_price_vel`, `market_implied_entropy` (D26) | **return only** (m3/m4/m5/m8) — D4 firewall | **ON** | Validated structural |
+| `weather` | Observation | `obs_temp`, `obs_humidity`, `obs_wind_kph`, `obs_apparent_temp_c`, `obs_cloudcover`, `obs_radiation`, `obs_precipitation`, `obs_pressure`, `dew_point_depression` (D26), `pressure_trend_3h` / `pressure_trend_6h` (D26), `heat_accumulation_6h` (D26), `obs_valid_recency_min` (D26) | all | **ON** | Validated structural |
+| `forecast` | Forecast multi-model | `fc_ecmwf_peak`, `fc_gfs_peak`, `fc_icon_peak`, `fc_peak_hour`, `fc_low_peak_hour`, `fc_run_hour`, `fc_age_hours`, `fc_lag_hours`, `fc_hourly_*`, `fc_revision_momentum` (D26) | all | **ON** | Validated structural |
+| `cross_context` | Cross-bin / cross-city | bin-distance to forecast, peer-city deltas, `climatology_zscore` (D26) | all | **ON** | Validated structural |
 | `bin_specific` | Per-bin geometry | bin index, bin-edge distance, bin width | all | **ON** | Validated structural |
-| `temporal` | Calendar / time-of-day | hour-of-day, day-of-week, weekend, season | all | **ON** | Validated structural |
+| `temporal` | Calendar / time-of-day | hour-of-day, day-of-week, weekend, season, `solar_elevation_angle` (D26) | all | **ON** | Validated structural |
 
-The six baseline groups above produce the **byte-identical pre-D18
-feature matrix**. The four groups below sit behind a master switch
+The six baseline groups above produce the **pre-D18 feature matrix** with D26 extensions. The four groups below sit behind a master switch
 `features.derived_signals_enabled` and a per-group sub-toggle in
 `features.derived_signals_groups`:
 
@@ -84,7 +83,7 @@ feature matrix**. The four groups below sit behind a master switch
 | `l2_microstructure` | L2 order-book compact scalars | `l2_microprice`, `l2_slip_buy`, `l2_slip_sell`, `l2_buy_filled_frac`, `l2_sell_filled_frac`, `l2_depth_bid`, `l2_depth_ask`, `l2_imbalance`, `l2_size_to_move_ask`, `l2_n_bid_levels`, `l2_n_ask_levels` | **return only** — D4 firewall | **OFF** | D11 + D18; pre-D6 = exploration only |
 | `no_side` | NO-side contract price | `no_mid`, `no_spread`, `no_is_dead_quote` | **return only** — D4 firewall | **OFF** | D15 + D18; pre-D6 = exploration only |
 | `midday_timing` | Early-elimination market-state | `midday_other_bins_elim`, `midday_minutes_since_first_elim` | **return only** — D4 firewall | **OFF** | D15 + D18; pre-D6 = exploration only |
-| `obs_provenance` | Observation data-quality | `obs_src_noaa`, `obs_src_openmeteo`, `obs_src_other`, `obs_valid_recency_min` | **all** (leak-safe) | **OFF** | D18 scaffold; safest first flip post-D6 |
+| `obs_provenance` | Observation data-quality | `obs_src_noaa`, `obs_src_openmeteo`, `obs_src_other` | **all** (leak-safe) | **OFF** | D18 scaffold; safest first flip post-D6 (Note: `obs_valid_recency_min` promoted to core always-on feature as part of D26) |
 
 **Firewall (D4):** the per-group `allowed_for` is enforced by
 `dashbox_ml/training/feature_policy.py`. A `ROLE_RETURN` group can

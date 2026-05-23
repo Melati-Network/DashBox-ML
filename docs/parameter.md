@@ -37,7 +37,7 @@ The collector stores data across 8 distinct database tables. Below is every colu
 | `precipitation_mm` | ✅ Yes | `obs_precipitation` — Rainfall suppresses temperature peaks. |
 | `pressure_msl` | ✅ Yes | `obs_pressure` + `pressure_trend_6h` — Synoptic atmospheric regime context. |
 | `source` | ⏳ D18-gated | NOAA vs. Open-Meteo have different lag signatures. One-hot categories (`obs_src_*`) are fully scaffolded, leak-safe for all models, gated **OFF** until D6. |
-| `obs_valid_time` | ⏳ D18-gated | Scaffolding maps true valid-time recency (`obs_valid_recency_min`), leak-safe, gated **OFF** until D6. |
+| `obs_valid_time` | ✅ Yes | Maps true valid-time recency (`obs_valid_recency_min`), leak-safe, promoted to core always-on feature as part of D26. |
 | `timestamp` | ➖ Key / Derived | Drives observations lag calculations, recency, and rolling weather statistics. |
 
 ### `forecast_snapshots` & `forecast_hourly` (ECMWF, GFS, ICON)

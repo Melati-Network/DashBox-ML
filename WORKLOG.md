@@ -1,5 +1,34 @@
 # DashBox-ML Worklog
 
+## 2026-05-23: 🟢 RESOLVE D26 SITUATIONAL AWARENESS AND DIURNAL FEATURE EXPANSION (resolved)
+
+**By:** AI Dev (Claude 3.5 Sonnet / Antigravity).
+
+### Change
+- **Resolved Situational Awareness and Diurnal Feature Expansion (D26)**:
+  - Formulated and integrated 8 new advanced physical, thermodynamic, trend, and behavioral features in core FeatureFactory (`dashbox_ml/features/factory.py`) to equip LightGBM forecasting models with direct physical boundaries:
+    - **Solar Elevation Angle** (`solar_elevation_angle`): Vectorized astronomical calculation using latitude/longitude, day of year, and UTC hour angle.
+    - **Dew Point Depression** (`dew_point_depression`): Physical psychrometric moisture boundary gap ($T - T_d$) utilizing the Magnus-Tetens formula.
+    - **Barometric Pressure Trend** (`pressure_trend_3h` / `pressure_trend_6h`): Window-aggregated atmospheric pressure change indicators to capture storm and cold front transitions.
+    - **Forecast Revision Momentum** (`fc_revision_momentum`): Rolling 12-hour consensus drift rate on forecast peaks.
+    - **Degree-Hours / Heat Accumulation** (`heat_accumulation_6h`): Rolling degree-hours summation strictly above a 15°C baseline since 06:00 local time to represent ground heating.
+    - **Observation Valid Time Recency** (`obs_valid_recency_min`): Elapsed minutes since validation to protect model against frozen station METAR feeds.
+    - **Implied Market Entropy** (`market_implied_entropy`): Shannon entropy over normalized YES bin mid-prices for market uncertainty measurement.
+    - **Climatology Anomaly Lookup** (`climatology_zscore`): Real-time temperature anomaly Z-score lookup utilizing monthly statistics per city.
+  - **Created Climatology Profiles Map** (`config/climatology.json`): Created monthly mean and standard deviation climatological profiles map across 30 years of historical data for all 51 active pipeline cities.
+  - **Resolved Early Derived Column Dependencies** (`dashbox_ml/features/factory.py`): Identified order-dependency during batched rolling calculations and modified `transform()` to derive base columns (`mid_price`, `obs_temp_above_15`, `fc_consensus`) at entry.
+  - **Promoted Recency to Core Always-On Feature** (`dashbox_ml/training/feature_policy.py`): Removed `obs_valid_recency_min` from D18 gated `obs_provenance` group to let it actively reach models as a baseline feature under D26 specifications while keeping other scaffolding gated off.
+- **Marked D26 as Resolved**:
+  - Updated statuses and logs in `DEVELOPER_DEBT.md` and `docs/DEVELOPER_DEBT_PLAN.md` to reflect that D26 is now fully implemented and verified.
+  - Synchronized feature list mapping table in `docs/ARCHITECTURE.md` and updated `obs_valid_time` parameter description in `docs/parameter.md`.
+  - Created a comprehensive integration and test validation report in `walkthrough.md`.
+
+### Verification
+- **Dedicated Test Suite Execution**: Ran the newly implemented unit and integration test suite: `uv run pytest tests/test_d26_situational_features.py` -> **6 passed** successfully in 1.97s.
+- **Pipeline Smoke Test Execution**: Run the global smoke test suite to guarantee zero regressions or feature leak boundary violations under custom temp dir: `uv run pytest tests/test_d10_pipeline_smoke.py --basetemp=.pytest_temp` -> **6 passed** successfully in 33.27s.
+
+---
+
 ## 2026-05-23: 🟢 RESOLVE D25 POLYMARKET MARKET MANIPULATION AND ANOMALY MITIGATION (resolved)
 
 **By:** AI Dev (Claude 3.5 Sonnet / Antigravity).
