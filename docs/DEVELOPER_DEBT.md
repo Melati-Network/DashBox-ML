@@ -1327,27 +1327,48 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 > - Implement **Climatology Anomaly Lookup** by creating a compact `config/climatology.json` profiles map (30-year monthly mean & standard deviation per city) to replace the `climatology_zscore` `NaN` placeholder with true behavioral anchors.
 
 ## D27 — Sensor-to-Settlement Calibration via Winning Bin Target Shift 🟢 (resolved 2026-05-23)
-
 > **RESOLVED.** `m1_temp_regression` target shifted from `label_actual_temp_c` (Open-Meteo) to `winning_bin` (Polymarket's official airport-station settlement) inside BOTH `dashbox_ml/training/multi_trainer.py:41` and `dashbox_ml/training/city_trainer.py:24` — single one-line change per file, kept in lockstep. Open-Meteo's 0.4-1.6 °C station-basis bias is now absorbed by the model rather than baked into its target.
 >
 > **Why the rest of the engine is invariant.** `winning_bin` is integer-bin-space (= integer °C for this market family), the SAME space the FusionEngine CDF operates in (`norm.cdf((pred_m1_temp_regression - bin)/sigma)`, fusion.py:175). The mapping is therefore semantic-only: m1 now predicts "what bin the station will read" instead of "what Open-Meteo will read", and the CDF treats those identically. Target-only use is structurally safe — `trainer.py:115` excludes `target_col` from the auto-selected feature set, so the LEAK_COLS membership of `winning_bin` (post_resolution_truth) cannot reach features.
 >
 > **Verification.** New `tests/test_d27_winning_bin_target.py` — 4/4 pass (target_map for both trainers, target-only firewall via `_select_features` + `assert_no_banned`, FusionEngine CDF identity sweep). Targeted regression: `test_d10_pipeline_smoke.py` (6/6), `test_labels_percity.py` (8/8), `test_d4_feature_policy.py` (5/5), `test_d9_m2_retired.py` (2/2), `test_training_percity.py` (6/6), `test_inference_percity.py` (7/7), `test_pipeline.py` (13/13). Full suite: 424 passed, 2 failed — the 2 failures are PRE-EXISTING D18-scaffold-vs-D26 drift (`obs_valid_recency_min` was promoted to core in D26 but still attached by `derived_signals._attach_obs_provenance`), independent of D27 (verified via `git stash` round-trip: same red on `dd6acbe`). Sanity retrain: `scripts/train_cities.py --city london --force` → m1 registry `target_col=winning_bin`, test_MAE=3.03 / test_RMSE=3.49 in bin-space on 7.2 d (PLUMBING ONLY, D6/D10 stand — never quoted as performance). End-to-end inference path: 50-row London tail → `pred_m1_temp_regression≈13.94` on bins 25-30 → model_prob ≈ 0 → all NO_TRADE (correct semantic discrimination — CDF correctly rejects implausible summer bins for a forecast peaking at 14 °C).
 >
-> Original analysis kept below for context.
-
-> **Context:** Surfaced during the 2026-05-23 data-driven weather analysis. The database uses Open-Meteo as the observation source (`obs_temp`), while Polymarket resolves contracts strictly based on the official airport weather station thermometers. This creates an inherent sensor-basis-risk discrepancy (e.g. up to 1.6°C systematic bias in Shanghai).
->
-> **Evidence:** `labels.parquet` data analysis shows that GFS and ECMWF forecasts are systematically off from the actual airport station temperature used for Polymarket settlement (Consensus Bias: -1.628°C in Shanghai, -0.760°C in Madrid, +0.360°C in London). Because our continuous temperature target `label_actual_temp_c` is sourced from Open-Meteo, GBDT models are trained on the wrong outcome target, causing persistent settlement-misprediction.
->
-> **Impact:** 
-> - Outcomes predict the wrong sensor target (Open-Meteo instead of Polymarket's official station).
-> - Z-scores and CDF probabilities are centered on the wrong temperature value, leading to poor Kelly trading choices.
->
 > **Acceptance D27:**
 > - Change `m1_temp_regression` target from `label_actual_temp_c` to `winning_bin` inside `multi_trainer.py` and `city_trainer.py`.
 > - Retrain per-city model suite to verify successful convergence on the new target.
 > - Verify that `winning_bin` predictions map perfectly through `FusionEngine` CDF calculation and run global pipeline smoke tests.
+
+## D28 — Historical METAR/TAF Retroactive Backfill & VPS Collector Feed Integration 🔴 (active / exploration)
+
+> **Context:** Surfaced during the 2026-05-23 strategy consultation regarding competitive advantages against sophisticated bots. To achieve extreme sub-bin precision (finer than 0.4 °C granularity) near boundary bins, outcome models benefit from real-time official airport physical METAR feeds and Terminal Aerodrome Forecasts (TAF) rather than relying exclusively on resampled global forecasts.
+>
+> **Evidence:** Boundary bins (|dist| = 1) exhibit massive tradeable depth and median NO-side yields of +40% (up to +138% in London). Extracting expected value from these boundary bins requires superior real-time physical precision. Iowa State University IEM and NOAA offer free API archives containing hourly METAR reports and TAF records for all 51 cities going back decades.
+>
+> **Impact:** 
+> - Protects the bot from "cold start" wait times (we can retroactively backfill years of data instantly).
+> - Drastically improves near-resolution m1 regression performance by feeding high-frequency station observations.
+>
+> **Acceptance D28:**
+> - Create a retroactive backfill script `scripts/backfill_metar_taf.py` to fetch hourly METAR/TAF archives for all 51 target airport stations from IEM or NOAA.
+> - Align these records with DuckDB `pipeline/db/*.duckdb` and existing labeled/featured schemas under a new feature group `obs_aviation_provenance`.
+> - Extend `FeatureFactory` to parse and extract TAF forecast revisions and METAR physical delta fields.
+> - Update the live VPS collector to pull the latest METAR/TAF reports periodically for real-time inference without interrupting the ongoing collection flow.
+
+## D29 — Satellite Cloud Imagery Retroactive Backfill & Image Feature Extractor Pipeline 🔴 (active / exploration)
+
+> **Context:** Surfaced during the 2026-05-23 strategy consultation. Heavy cloud cover, solar radiation blocking, and ground cooling rates create physical ceilings on maximum temperatures. Visual cloud patterns captured by geostationary satellites offer predictive physical signals ahead of model-computed forecasts.
+>
+> **Evidence:** Geostationary satellite records (GOES-East/West, Himawari, Meteosat) are archived for free in public cloud buckets (AWS Open Data Registry / Google Cloud Storage). These images are updated every 10–15 minutes worldwide.
+>
+> **Impact:** 
+> - Establishes a true proprietary physical moat against bots relying purely on text-based public APIs.
+> - Enables GBDT models to capture real-time optical depth and cloud boundary ceilings ahead of global weather model updates.
+>
+> **Acceptance D29:**
+> - Implement a retroactive downloading script to pull cropped historical satellite imagery for coordinates matching the 51 cities.
+> - Develop a lightweight feature extraction pipeline (e.g. using OpenCV or simple CNN embeddings) to convert raw cloud images into a low-dimensional feature vector (e.g., optical cloud density, cloud cover fraction).
+> - Integrate these image-derived features into `FeatureFactory` under a new `satellite_visuals` feature group.
+> - Verify that these visual features do not introduce target leakage and pass all D10/D20 safety guards.
 
 ---
 

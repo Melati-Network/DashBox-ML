@@ -189,6 +189,8 @@ Dependency order (only items in Phase 1.5; all Phase 1–3 ✅):
 | 17 | **D25** Polymarket Market Manipulation and Anomaly Mitigation ✅ | — | M (2–3d) | **DONE 2026-05-23** |
 | 18 | **D26** Situational Awareness and Diurnal Feature Expansion ✅ | — | M (3–4d) | **DONE 2026-05-23** |
 | 19 | **D27** Sensor-to-Settlement Calibration via Winning Bin Target Shift ✅ | — | S–M (1–2d) | **DONE 2026-05-23** |
+| 20 | **D28** Historical METAR/TAF Retroactive Backfill & Feed | — | M (2–3d) | **Post-D6 / Strategy Expansion (Active)** |
+| 21 | **D29** Satellite Cloud Imagery Retroactive Backfill & Pipeline | — | L (4–5d) | **Post-D6 / Strategy Expansion (Active)** |
 
 
 **Minimal critical path (if only these 3 tasks are green pre day-30, the protocol can fire with a valid deliverable):** D20.G.1 → D20.H.1 → D20.H.5. The rest add quality diagnostics & permanent guards.
@@ -256,6 +258,8 @@ real slippage; D1–D15 Acceptances closeable.
 | **D25** (Polymarket Market Manipulation and Anomaly Mitigation) | **1.5** | no | 🟢 DONE 2026-05-23 — filtered spread anomalies (0 or >0.80) in aligner SQL, implemented ticks_hourly_resampled 1h view in DuckDB, capped depth imbalance ratio to 10x, with robust unit tests |
 | **D26** (Situational Awareness and Diurnal Feature Expansion) | **1.5** | no | 🟢 DONE 2026-05-23 — implemented solar angle astronomical geometry, Magnus-Tetens dew point depression, implied market entropy, obs valid recency, climatology z-score lookup, pressure trend (3h/6h), forecast revision momentum (12h), degree-hours heat accumulation, with 6/6 unit tests green |
 | **D27** (Sensor-to-Settlement Calibration via Winning Bin Target Shift) | **1.5** | no | 🟢 DONE 2026-05-23 — shifted `m1_temp_regression` target from `label_actual_temp_c` (Open-Meteo) to `winning_bin` (Polymarket airport-station settlement) in `multi_trainer.py` + `city_trainer.py`; FusionEngine CDF invariant (already bin-space); sanity retrain on london verified m1 `target_col=winning_bin` (test_MAE=3.03 bin, PLUMBING ONLY per D6/D10); 4/4 dedicated tests in `tests/test_d27_winning_bin_target.py` + 45/45 targeted regression suite + 50-row inference end-to-end (correct CDF-driven NO_TRADE on implausible bins) |
+| **D28** (Historical METAR/TAF Retroactive Backfill & Feed) | **4/Opt** | no | 🔴 active / exploration — backfill aviation logs to unblock T-2h micro-precision forecasts |
+| **D29** (Satellite Cloud Imagery Retroactive Backfill & Pipeline) | **4/Opt** | no | 🔴 active / exploration — retroactive satellite image embeddings for visual cloud ceilings |
 
 
 > D16/D17 surfaced by the 2026-05-18 doc audit, NOT regressions of it
