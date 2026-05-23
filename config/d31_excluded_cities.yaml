@@ -21,14 +21,7 @@ version: 1
 generated_at: "2026-05-23T00:00:00Z"
 source: "config/bin_frames.json (cohort == 'mixed')"
 
-excluded_cities:
-  - helsinki        # HIGH median(C)=+2.6 °C — systematic bias
-  - jeddah          # HIGH median(C)=+2.7 °C — systematic bias
-  - mexico-city     # HIGH median(C)=+4.65 °C — large bias; bin layout?
-  - qingdao         # HIGH median(C)=+2.6 °C — systematic bias
-  - seoul           # HIGH median(C)=-7.7 °C — large bias; bin = forecast band?
-  - taipei          # HIGH median(C)=-2.9 °C — borderline; verify post-D7 re-pull
-  - tokyo           # HIGH=clean_celsius but LOW (n=3) median(C)=-2.9 °C — wait for more LOW data
+excluded_cities: []
 
 # Cities OUTSIDE the exclusion list whose pre-D30-audit mention noted
 # borderline behaviour (kept for traceability; do NOT add unless the

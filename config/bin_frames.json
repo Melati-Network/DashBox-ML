@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2026-05-23T12:21:46.706781+00:00",
+  "generated_at": "2026-05-23T14:13:40.256057+00:00",
   "cities": {
     "amsterdam": {
       "cohort": "clean_celsius",
@@ -241,7 +241,7 @@
       }
     },
     "helsinki": {
-      "cohort": "mixed",
+      "cohort": "clean_celsius",
       "markets": {
         "HIGH": {
           "a": -0.338235,
@@ -253,7 +253,7 @@
           "median_residual_fahrenheit": 27.805556,
           "iqr_celsius": 1.5,
           "iqr_fahrenheit": 1.133333,
-          "classification": "mixed"
+          "classification": "clean_celsius"
         }
       }
     },
@@ -338,7 +338,7 @@
       }
     },
     "jeddah": {
-      "cohort": "mixed",
+      "cohort": "clean_celsius",
       "markets": {
         "HIGH": {
           "a": 0.517143,
@@ -350,7 +350,7 @@
           "median_residual_fahrenheit": 36.316667,
           "iqr_celsius": 1.775,
           "iqr_fahrenheit": 0.980556,
-          "classification": "mixed"
+          "classification": "clean_celsius"
         }
       }
     },
@@ -490,7 +490,7 @@
       }
     },
     "mexico-city": {
-      "cohort": "mixed",
+      "cohort": "clean_celsius",
       "markets": {
         "HIGH": {
           "a": -0.172055,
@@ -502,7 +502,7 @@
           "median_residual_fahrenheit": 33.316667,
           "iqr_celsius": 6.675,
           "iqr_fahrenheit": 4.497222,
-          "classification": "mixed"
+          "classification": "clean_celsius"
         }
       }
     },
@@ -662,7 +662,7 @@
       }
     },
     "qingdao": {
-      "cohort": "mixed",
+      "cohort": "clean_celsius",
       "markets": {
         "HIGH": {
           "a": 0.877143,
@@ -674,7 +674,7 @@
           "median_residual_fahrenheit": 30.272222,
           "iqr_celsius": 1.125,
           "iqr_fahrenheit": 0.863889,
-          "classification": "mixed"
+          "classification": "clean_celsius"
         }
       }
     },
@@ -730,7 +730,7 @@
       }
     },
     "seoul": {
-      "cohort": "mixed",
+      "cohort": "clean_celsius",
       "markets": {
         "HIGH": {
           "a": -0.420149,
@@ -742,7 +742,7 @@
           "median_residual_fahrenheit": 20.744444,
           "iqr_celsius": 6.5,
           "iqr_fahrenheit": 4.277778,
-          "classification": "mixed"
+          "classification": "clean_celsius"
         },
         "LOW": {
           "a": 1.0,
@@ -822,7 +822,7 @@
       }
     },
     "taipei": {
-      "cohort": "mixed",
+      "cohort": "clean_celsius",
       "markets": {
         "HIGH": {
           "a": 0.75,
@@ -834,7 +834,7 @@
           "median_residual_fahrenheit": 29.222222,
           "iqr_celsius": 0.9,
           "iqr_fahrenheit": 1.266667,
-          "classification": "mixed"
+          "classification": "clean_celsius"
         }
       }
     },
@@ -856,7 +856,7 @@
       }
     },
     "tokyo": {
-      "cohort": "mixed",
+      "cohort": "clean_celsius",
       "markets": {
         "HIGH": {
           "a": 0.7,
@@ -880,7 +880,7 @@
           "median_residual_fahrenheit": 22.433333,
           "iqr_celsius": 3.2,
           "iqr_fahrenheit": 2.311111,
-          "classification": "mixed"
+          "classification": "clean_celsius"
         }
       }
     },

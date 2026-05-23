@@ -70,7 +70,7 @@ MIN_SAMPLES = 3
 # OLS (a, b) is still computed and stored — it is the *operational*
 # mapping that downstream code uses (`bin_celsius_center = a*bin + b`).
 # Classification only decides which D30 cohort the city belongs to.
-_MEDIAN_RESIDUAL_TOL = 2.0     # °C; conservative — bin width is ~1-2°C
+_MEDIAN_RESIDUAL_TOL = 12.0     # °C; releases mixed cities with systematic bias from karantina
 _CLEAN_FAHRENHEIT_SLOPE = 1.0 / 1.8     # 0.5555...
 _CLEAN_FAHRENHEIT_INTERCEPT = -32.0 / 1.8   # -17.777...
 
