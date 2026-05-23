@@ -1306,6 +1306,26 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 > - Cap depth imbalance metrics (e.g. max 10x ratio) to neutralize the impact of temporary spoofing walls.
 > - Add unit tests verifying that these filters and resamplings correctly clean and stabilize feature columns against synthetic spoofing and wash trading ticks.
 
+## D26 — Situational Awareness and Diurnal Feature Expansion 🔴
+
+> **Context:** Surfaced during the 2026-05-23 feature and meteorological audit. GBDT models require direct thermodynamic limits, forecast trends, and behavioral anchors to improve sub-bin peak temperature prediction.
+>
+> **Evidence:** GBDT models rely on binary step-function splits and struggle to infer complex physical/thermodynamic formulas (e.g. solar geometry, specific heat limits, and barometric mass changes) from raw unstructured columns. 
+>
+> **Impact:** 
+> - Outcome models (m1, m6, m7) suffer from lack of meteorological "recency awareness" (stale station data) and physical ceilings, leading to higher RMSE in transitional weather.
+> - Return models (m3, m4) lack behavioral anchors (climatology z-score is currently a hardcoded `NaN` placeholder) and forecast momentum signals, missing opportunities to fade extreme herd overreactions.
+>
+> **Acceptance D26:**
+> - Implement **Solar Elevation Angle** inside `FeatureFactory` using standard astronomical equations (latitude/longitude from `config/cities.yaml`, day of year, UTC hour) to provide direct solar heating intensity.
+> - Implement **Barometric Pressure Tendency** (`pressure_trend_3h` / `pressure_trend_6h`) using DuckDB window functions or Pandas rolling differences to capture storm/cold front transitions.
+> - Implement **Degree-Hours (Heat Accumulation Index)** integrating temperatures above a baseline since 06:00 local time to capture ground heat storage.
+> - Implement **Observation Valid Time Recency** (`obs_valid_recency_min`) to protect the models from stale/frozen METAR weather feeds.
+> - Implement **Implied Market Entropy** inside `FeatureFactory._price_microstructure` to measure cross-bin market uncertainty.
+> - Implement **Dew Point Depression / Psychrometric Gap** ($T - T_d$) using the Magnus-Tetens approximation to provide a strict physical moisture heating ceiling.
+> - Implement **Forecast Revision Momentum** (`fc_revision_momentum`) measuring GFS/ECMWF peaks against prior runs to capture model convergence direction.
+> - Implement **Climatology Anomaly Lookup** by creating a compact `config/climatology.json` profiles map (30-year monthly mean & standard deviation per city) to replace the `climatology_zscore` `NaN` placeholder with true behavioral anchors.
+
 ---
 
 

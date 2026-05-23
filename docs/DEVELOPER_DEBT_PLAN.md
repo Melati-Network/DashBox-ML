@@ -187,6 +187,7 @@ Dependency order (only items in Phase 1.5; all Phase 1–3 ✅):
 | 15 | **D12.X.5** m3 magnitude sizing plumbing | — | S–M (1–2d) | Week 7 |
 | 16 | **D12.X.2** `RiskManager` skeleton | — | M (2–3d) | Week 7–8 |
 | 17 | **D25** Polymarket Market Manipulation and Anomaly Mitigation ✅ | — | M (2–3d) | **DONE 2026-05-23** |
+| 18 | **D26** Situational Awareness and Diurnal Feature Expansion | — | M (3–4d) | Week 8–9 |
 
 
 **Minimal critical path (if only these 3 tasks are green pre day-30, the protocol can fire with a valid deliverable):** D20.G.1 → D20.H.1 → D20.H.5. The rest add quality diagnostics & permanent guards.
@@ -252,6 +253,7 @@ real slippage; D1–D15 Acceptances closeable.
 | **D23** (Midnight UTC timezone shift in Time Guard) | **post-audit** | no | 🟢 DONE 2026-05-22 — resolved hours_to_resolve calculations using local timezone midnight at end of target date |
 | **D24** (Case Mismatch in CityLabelGenerator) | post-audit | no | 🟢 DONE 2026-05-22 |
 | **D25** (Polymarket Market Manipulation and Anomaly Mitigation) | **1.5** | no | 🟢 DONE 2026-05-23 — filtered spread anomalies (0 or >0.80) in aligner SQL, implemented ticks_hourly_resampled 1h view in DuckDB, capped depth imbalance ratio to 10x, with robust unit tests |
+| **D26** (Situational Awareness and Diurnal Feature Expansion) | **1.5** | no | 🔴 GBDT physical limits, GFS revision momentum, and climatological anomalies |
 
 
 > D16/D17 surfaced by the 2026-05-18 doc audit, NOT regressions of it
