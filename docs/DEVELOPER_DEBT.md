@@ -1326,6 +1326,21 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 > - Implement **Forecast Revision Momentum** (`fc_revision_momentum`) measuring GFS/ECMWF peaks against prior runs to capture model convergence direction.
 > - Implement **Climatology Anomaly Lookup** by creating a compact `config/climatology.json` profiles map (30-year monthly mean & standard deviation per city) to replace the `climatology_zscore` `NaN` placeholder with true behavioral anchors.
 
+## D27 — Sensor-to-Settlement Calibration via Winning Bin Target Shift 🔴
+
+> **Context:** Surfaced during the 2026-05-23 data-driven weather analysis. The database uses Open-Meteo as the observation source (`obs_temp`), while Polymarket resolves contracts strictly based on the official airport weather station thermometers. This creates an inherent sensor-basis-risk discrepancy (e.g. up to 1.6°C systematic bias in Shanghai).
+>
+> **Evidence:** `labels.parquet` data analysis shows that GFS and ECMWF forecasts are systematically off from the actual airport station temperature used for Polymarket settlement (Consensus Bias: -1.628°C in Shanghai, -0.760°C in Madrid, +0.360°C in London). Because our continuous temperature target `label_actual_temp_c` is sourced from Open-Meteo, GBDT models are trained on the wrong outcome target, causing persistent settlement-misprediction.
+>
+> **Impact:** 
+> - Outcomes predict the wrong sensor target (Open-Meteo instead of Polymarket's official station).
+> - Z-scores and CDF probabilities are centered on the wrong temperature value, leading to poor Kelly trading choices.
+>
+> **Acceptance D27:**
+> - Change `m1_temp_regression` target from `label_actual_temp_c` to `winning_bin` inside `multi_trainer.py` and `city_trainer.py`.
+> - Retrain per-city model suite to verify successful convergence on the new target.
+> - Verify that `winning_bin` predictions map perfectly through `FusionEngine` CDF calculation and run global pipeline smoke tests.
+
 ---
 
 
