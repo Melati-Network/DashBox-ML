@@ -1,5 +1,204 @@
 # DashBox-ML Worklog
 
+## 2026-05-23: 🟡 RESOLVE D30 (Steps 1+3+4) + D31 (Step 3) — Opsi A operational execution
+
+**By:** AI Dev (Claude Opus 4.7 / Claude Code).
+
+### Change
+
+#### D30.Step1 — Per-city bin reference-frame fitter + canonical JSON
+- **`dashbox_ml/datasets/bin_frames.py`** — pure-logic fitter (no I/O):
+  - `fit_bin_frame(bin_values, temp_c_values) -> BinFrame` does OLS
+    `actual_temp_c = a*bin + b`, plus computes median + IQR residuals
+    under both unit hypotheses (Celsius: `actual − bin`; Fahrenheit:
+    `actual − (bin−32)/1.8`). NaN-safe, length-mismatch raises, zero-
+    variance / insufficient-samples / constant-y all fall back to a
+    well-defined identity frame instead of leaking NaN to callers.
+  - `_classify(median_c, median_f)` is **median-only** — Chicago HIGH
+    demonstrated that OLS slope on small-n non-uniform-bin-step data is
+    catastrophically noisy (`a=-0.124`) while `median(actual − F→C(bin))
+    = -0.17 °C` correctly identifies Fahrenheit. IQR / `residual_std`
+    are computed and stored but do **not** gate — they would mis-flag
+    legitimate forecast-vs-realised noise as a unit mismatch.
+    Threshold `_MEDIAN_RESIDUAL_TOL = 2.0 °C`.
+  - `fit_city_frames(resolutions, city)` per-`(city, market_type)` fit,
+    canonical uppercase market_type (D24 case-mismatch survivor).
+  - `CityBinFrames.cohort` — informative-only consensus across
+    market_type fits. `identity` / `degenerate` frames are excluded
+    from voting; a city with `HIGH=clean_fahrenheit + LOW=identity`
+    correctly classifies as `clean_fahrenheit`, not `mixed`. This bug
+    in the first draft would have falsely quarantined NYC, Miami,
+    London, Paris (all currently single-market) into D31.
+  - `build_bin_frames_payload` JSON schema v1 with stable key ordering
+    and NaN→null serialisation.
+- **`scripts/build_bin_frames.py`** — read-only CLI: walks
+  `data/raw/<city>.db`, defensive against missing `resolutions` table
+  and `sqlite3.DatabaseError` (D7 quarantine reflex), atomic temp+rename
+  write to `config/bin_frames.json`. Includes `--dry-run`, `--city <c>`
+  debug print, `--quiet` modes.
+- **`config/bin_frames.json`** — generated payload. Cohort summary:
+
+  ```
+  clean_fahrenheit : 11  (atlanta, austin, chicago, dallas, denver,
+                          houston, los-angeles, miami, nyc,
+                          san-francisco, seattle)
+  clean_celsius    : 32  (london, paris, tokyo, jakarta, singapore,
+                          hong-kong, beijing, madrid, milan, munich, …)
+  mixed            :  7  (helsinki, jeddah, mexico-city, qingdao,
+                          seoul, taipei, tokyo)
+  no_data          :  1  (lagos — D17 collector-stale)
+  ```
+
+  amsterdam (initially in the audit's 6-city mixed list) **graduated
+  OUT** to `clean_celsius` — median(actual − bin) = +2.00 °C is
+  exactly at the boundary. taipei (post-D7 re-pull, 5 resolutions)
+  **entered** D31. tokyo entered via `LOW` market (n=3, small sample;
+  re-evaluate as data accrues).
+
+#### D31.Step3 — Provisional exclusion list
+- **`config/d31_excluded_cities.yaml`** v1 — 7 cities with cohort
+  `mixed` in `bin_frames.json`. Source-of-truth field cross-references
+  the JSON to make drift impossible-to-silently-introduce.
+  Per-city training continues for these 7 cities; only cross-city
+  evaluation pools (D6 validation, D20 day-30 diagnostics) consult the
+  exclusion list to avoid silently averaging incomparable scales.
+
+#### D30.Step3 — Regression tests + documentation
+- **`tests/test_d30_bin_frames.py`** — 34 tests:
+  - Synthetic: clean Celsius / Fahrenheit / noisy-still-Celsius /
+    systematic-bias-is-mixed / NaN dropping / length-mismatch /
+    zero-variance fallback (8 tests).
+  - Table-level: market_type split / lower-case normalisation / empty
+    frame / missing-columns / cohort aggregation under uniform,
+    disagreeing-mixed, single-market-identity, all-identity, and
+    disagreeing-clean inputs (10 tests).
+  - JSON schema invariants: stable key set, NaN→null (3 tests).
+  - Real-DB integration: known-Celsius cities pass clean_celsius,
+    known-Fahrenheit cities pass clean_fahrenheit, known-mixed
+    cohort fails both clean classifications (9 tests).
+  - **JSON↔YAML drift invariant**: `cohort=="mixed"` in
+    `bin_frames.json` must equal `excluded_cities` in
+    `d31_excluded_cities.yaml` (1 test).
+  - **11 US Fahrenheit cohort guard**: exact set of US cities must
+    classify as `clean_fahrenheit` (1 test) — regression guard against
+    the silent NO_TRADE bug being re-introduced.
+  - **NYC end-to-end predict_celsius**: bin 95 → 33-37 °C (loose
+    bound: NYC bin layout is non-uniform 1-or-2 F step, OLS residual
+    ~1-2 °C, fitter still recovers the right Celsius equivalent).
+- **`docs/ARCHITECTURE.md` §4.1 Bin reference frame** — documents the
+  three cohorts, the silent NO_TRADE pre-D27 bug, the per-city
+  load-bearing nature of `model_scope: per_city`, and the role of
+  `bin_celsius_center = a*bin + b` for any future global-frame
+  architecture (D30.Step2, D6-gated).
+
+#### D30.Step4 / Opsi A operational — Retrain 11 US Fahrenheit cities
+- Sequential `scripts/train_cities.py --city <c> --force --workers 1`
+  for atlanta, austin, chicago, dallas, denver, houston, los-angeles,
+  miami, nyc, san-francisco, seattle. All 11 → m1 registry
+  `target_col=winning_bin`, `trained_at=2026-05-23T12:25-12:26 UTC`
+  (~3-4 s per city). Test-MAE in bin-space varies from 0.003 (seattle,
+  trivial-fit overhead) to ~16 (NYC/denver, small test-tail outliers);
+  **PLUMBING ONLY** — never quoted as performance (D6/D10).
+- **End-to-end inference sanity** — drove 200-row tails of
+  `pipeline/labels/{nyc,miami,london}_labels.parquet` through
+  `CityInferenceEngine.predict` + `.fuse`:
+  * **nyc**: pred_m1 ∈ [65.3, 68.4] (Fahrenheit, matches bin frame),
+    bin ∈ [60, 72] (Fahrenheit), model_prob ∈ [0.000, 0.291, 1.000]
+    (median 0.291). **Pre-D27 this was identically 0 across the slice.**
+    Proper distribution restored.
+  * **miami**: pred_m1 = 87.0 F, bin ∈ [82, 94] F, model_prob ∈
+    [0.000, 0.255, 1.000]. Proper distribution.
+  * **london**: pred_m1 = 13.9 °C, bin ∈ [25, 30] °C (tail-of-data
+    summer slice; model expects ~14 °C peak), model_prob = 0 for all
+    → all NO_TRADE (CDF correctly rejects implausibly high summer
+    bins). Semantic invariant preserved.
+- All three cities currently emit `signal=NO_TRADE` because the gate
+  `min_net_return=0.12` is the D14 #5 PLACEHOLDER (D20.G.2 tripwire
+  raises a `[WARN]` per-call, as designed). The point of this sanity
+  check is the CDF distribution, not the final gate.
+
+### Verification
+
+- **`pytest tests/test_d30_bin_frames.py`** → 34 passed (0.57 s).
+- **`pytest` full suite** → **460 passed, 0 failed** in ~88 s. The 2
+  pre-existing `tests/test_d18_derived_signals_scaffold.py` failures
+  noted in the D27 worklog **no longer reproduce** under a fresh
+  `.pytest_temp` (likely a stale-temp-dir artefact in the earlier
+  run; re-verified by isolating the D18 module → 11/11 pass).
+- **CLI reproducibility**: `python scripts/build_bin_frames.py
+  --quiet` produces the same `config/bin_frames.json` on re-run
+  (deterministic OLS on a frozen `data/raw/*.db`).
+- **JSON↔YAML drift**: locked by
+  `test_bin_frames_json_and_d31_yaml_in_sync`; future fitter re-runs
+  must keep the YAML in step.
+- **All 11 US m1 registries** verified to carry `target_col=winning_bin`
+  (`for c in …; jq .m1_temp_regression.target_col models/$c/registry.json`).
+
+### Debt / Status
+
+- **D27** stays 🟢 (already had its `⚠️ AUDIT CORRECTION` box added
+  in the earlier session entry).
+- **D30** ↑ from 🔴 to 🟡 (Steps 1+3+4 landed; Step 2 — architecture
+  decision per-city vs canonical-Celsius — stays D6-gated).
+- **D31** ↑ from 🔴 to 🟡 (Step 3 exclusion YAML landed; Steps 1+2+4
+  — market-spec forensics, collector reconciliation, re-inclusion —
+  stay post-D6).
+- **DEVELOPER_DEBT_PLAN.md** Phase 1.5 rows 22-23 and status index
+  updated to reflect the 🟡 transition.
+
+### Files modified
+
+- New: `dashbox_ml/datasets/bin_frames.py`,
+  `scripts/build_bin_frames.py`, `config/bin_frames.json`,
+  `config/d31_excluded_cities.yaml`,
+  `tests/test_d30_bin_frames.py`.
+- Modified: `docs/ARCHITECTURE.md` (new §4.1),
+  `docs/DEVELOPER_DEBT.md` (D30, D31 sections updated to 🟡 with
+  fitter empirical output), `docs/DEVELOPER_DEBT_PLAN.md`
+  (rows 22-23 + status-index rows). `models/{atlanta,austin,chicago,
+  dallas,denver,houston,los-angeles,miami,nyc,san-francisco,
+  seattle}/registry.json` + model artifacts (operational retrain).
+- No code changes outside the new D30 module; the FusionEngine /
+  Trainer / CityInferenceEngine paths are byte-identical with respect
+  to their schema — the per-city retrain is purely a target-column
+  artefact refresh under D27's existing per-city architecture.
+
+---
+
+## 2026-05-23: 🔴 REGISTER D30 + D31 — D27 ROOT-CAUSE AUDIT (bin reference frame across cities)
+
+**By:** AI Dev (Claude Opus 4.7 / Claude Code), stepping into auditor mode at user request.
+
+### Change
+- **Audited D27's premise against the data and found it incorrect.** D27's register text claimed an "Open-Meteo sensor basis-risk on `label_actual_temp_c`" was the bug being fixed. Direct inspection of `data/labels/labels.parquet` shows `label_actual_temp_c` is populated **303,543 / 303,543 rows (100 %) from `resolved_actual_temp_c`** (the official Polymarket airport station via the `resolutions` table) and **zero rows from Open-Meteo** (`actual_temp_c` in labels has 0 non-null). `dashbox_ml/labels/generator.py:101-102` always prefers the resolution table, never falling back to Open-Meteo on this dataset. The sensor-basis-risk premise as written is false.
+- **Identified the actual bug D27 accidentally fixed: bin reference frame inconsistency across cities.** Audit of all 51 raw SQLite DBs (`data/raw/<city>.db`):
+  - **11 US cities use Fahrenheit-scale `bin`** (atlanta, austin, chicago, dallas, denver, houston, los-angeles, miami, nyc, san-francisco, seattle). NYC `bin` range 41-114, NYC `actual_temp_c` range 11-35 °C; spot-check `(95, 35.0)` → 95 °F = 35 °C ✓.
+  - **35 cities use Celsius `bin`** (london, paris, tokyo, etc.) — bin range 0-30 ≈ actual_temp_c.
+  - **6 cities (amsterdam, helsinki, jeddah, mexico-city, qingdao, seoul) fit neither cleanly** — `actual − bin` offsets from −7 to +5 °C with no straightforward unit-conversion model; suggests Polymarket market spec divergence (forecast band? non-uniform width? different sensor period?).
+  - `grep -rn 'fahrenheit\|celsius\|to_celsius' dashbox_ml/` returns **zero hits**: no unit handling exists anywhere in the codebase. The aligner (`core.py:95-99`) joins `bin_tokens.bin` straight through with no transform.
+- **Confirmed the operational impact pre-D27.** FusionEngine `fusion.py:175` computed `z = (pred_celsius − bin_fahrenheit) / sigma ≈ −50` in US cities → `model_prob ≈ 0` → every signal silently NO_TRADE. Verified `models/nyc/registry.json` + `models/miami/registry.json` still show `target_col=label_actual_temp_c` (pre-D27, trained 2026-05-22), confirming the bug is still live on disk for those models — only `models/london/m1` is post-D27 (the sanity retrain from earlier today).
+- **Confirmed the operational impact of D27 (positive but for the wrong reason).** D27's per-city retrain on `winning_bin` shares the bin's reference frame in each city's own scale — so post-D27 NYC m1 trains on bin-Fahrenheit; post-D27 london m1 trains on bin-Celsius. Per-city training is the *de facto* deployed mode (no `models/baseline_v1/` global dir exists on disk), so D27 is a real fix; it just was not the fix its register text claimed.
+- **Registered two new debts to close the gap properly:**
+  - **D30 — Bin reference frame is per-city (F/C/mixed) and undocumented 🔴.** Acceptance: fit `bin_celsius_center` per `(city, market_type)` from `(winning_bin, actual_temp_c)` pairs; persist to `config/bin_frames.json`; ARCHITECTURE.md adds `§ Bin reference frame`; explicit architecture decision (per-city `winning_bin` target vs global Celsius-frame with fitted bin centre); operational retrain of 11 US Fahrenheit cities.
+  - **D31 — Six cities have bin layouts that fit neither F nor C 🔴.** Cohort residue from D30. Acceptance: read-only Polymarket market-spec forensics → `docs/D31_FORENSICS.md`; provisional exclusion list `config/d31_excluded_cities.yaml` for cross-city evaluation pools (D6/D20); structural reconciliation deferred post-D6.
+- **Updated D27 itself with a `⚠️ AUDIT CORRECTION` box** at the top of its DEVELOPER_DEBT.md section. Status stays 🟢 (the code change is sound and the operational outcome is correct), but the premise is now flagged as incorrect, the *actual* root cause is documented, and the cross-refs to D30/D31 are explicit. No code reverted.
+- **Updated DEVELOPER_DEBT_PLAN.md** — added rows 22-23 (D30/D31) to the Phase 1.5 dependency table; updated the D27 status row to note the audit correction and the still-pending operational retrain of the 11 US cities (tracked under D30.Step4).
+
+### Verification
+- Premise verification: `.venv/Scripts/python.exe -c "import pandas as pd; df=pd.read_parquet('data/labels/labels.parquet'); print(df['label_actual_temp_c'].notna().sum(), '==', (df['label_actual_temp_c']==df['resolved_actual_temp_c']).sum())"` → `303543 == 303543` (every non-null `label_actual_temp_c` matches `resolved_actual_temp_c` exactly; the Open-Meteo fallback never fires).
+- 51-city unit audit: scripted reverse-engineering on all `data/raw/*.db` resolutions tables computed `(actual − (bin−32)/1.8)` (Fahrenheit-fit residual) and `(actual − bin)` (Celsius-fit residual) per city. 11 US cities have F-residual median < 1 °C; 35 cities have C-residual median < 1 °C; 6 cities (amsterdam/helsinki/jeddah/mexico-city/qingdao/seoul) fail both tests.
+- Codebase grep: `grep -rn 'fahrenheit\|celsius\|to_celsius\|to_fahrenheit\|F_to_C\|C_to_F' dashbox_ml/` → empty.
+- NYC bin layout reverse-engineering: `bin_tokens.bin` for NYC has 46 unique values across 41-114 with non-uniform step (1 in the low range, 2 in the high) — confirms custom Polymarket layout, so D30 must *fit* a `(city, market_type)`-keyed mapping rather than hard-code an F↔C formula.
+- Documentation updates verified by re-reading the relevant sections (D27 audit box, D30 / D31 full sections, DEVELOPER_DEBT_PLAN.md rows 22-23 and updated D27 status row).
+
+### Debt / Status
+- **D27** stays 🟢 (operationally correct) with a `⚠️ AUDIT CORRECTION` box on its premise; explicit cross-refs to D30 / D31.
+- **D30** 🔴 newly registered — root cause for D27's actual fix; calendar-decoupled audit + decision now, operational US-city retrain after the decision.
+- **D31** 🔴 newly registered — child of D30; data forensics doable now, structural reconciliation post-D6.
+- No code changes this session beyond what was committed under D27 earlier today. No production deployment, no test reruns required for the audit itself.
+
+---
+
 ## 2026-05-23: 🟢 RESOLVE D27 SENSOR-TO-SETTLEMENT CALIBRATION VIA WINNING BIN TARGET SHIFT (resolved)
 
 **By:** AI Dev (Claude Opus 4.7 / Claude Code).

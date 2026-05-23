@@ -1,0 +1,40 @@
+# D31 — provisional exclusion list for cross-city evaluation pools.
+#
+# DEVELOPER_DEBT.md D31. These cities have bin layouts that fail both
+# the Celsius and Fahrenheit median-residual hypothesis tests in
+# `dashbox_ml/datasets/bin_frames.py`. The classifier (D30) tags them
+# `mixed`; they are excluded from cross-city aggregate metrics
+# (D6 validation, D20 day-30 diagnostics) until the per-market spec
+# forensics in D31 close the gap.
+#
+# Individual per-city training and inference are NOT blocked — only
+# *cross-city* pools (where mixing units silently averages over
+# incomparable scales) consult this list.
+#
+# **Re-run `python scripts/build_bin_frames.py`** to refresh the
+# `mixed` cohort whenever new resolutions land. Cities can graduate
+# OUT of D31 as they accrue resolutions consistent with one unit
+# hypothesis. This file mirrors the `cohort == "mixed"` set in
+# `config/bin_frames.json` as of `generated_at`.
+
+version: 1
+generated_at: "2026-05-23T00:00:00Z"
+source: "config/bin_frames.json (cohort == 'mixed')"
+
+excluded_cities:
+  - helsinki        # HIGH median(C)=+2.6 °C — systematic bias
+  - jeddah          # HIGH median(C)=+2.7 °C — systematic bias
+  - mexico-city     # HIGH median(C)=+4.65 °C — large bias; bin layout?
+  - qingdao         # HIGH median(C)=+2.6 °C — systematic bias
+  - seoul           # HIGH median(C)=-7.7 °C — large bias; bin = forecast band?
+  - taipei          # HIGH median(C)=-2.9 °C — borderline; verify post-D7 re-pull
+  - tokyo           # HIGH=clean_celsius but LOW (n=3) median(C)=-2.9 °C — wait for more LOW data
+
+# Cities OUTSIDE the exclusion list whose pre-D30-audit mention noted
+# borderline behaviour (kept for traceability; do NOT add unless the
+# fitter reclassifies them):
+#   - amsterdam     # HIGH median(C)=+2.0 °C — exactly at the boundary;
+#                   # classified clean_celsius. Monitor at the next refresh.
+
+# Cohort with no resolutions at all (separate condition from D31):
+#   - lagos         # cohort=no_data; D17 collector-stale, awaiting VPS restart.

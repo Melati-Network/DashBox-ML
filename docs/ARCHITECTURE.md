@@ -157,6 +157,50 @@ measures realized-return-after-spread on the D15 clean dataset for YES
 **and** NO (D12.4 measurement), group-disjoint by construction —
 **plumbing only until D6**.
 
+### 4.1 Bin reference frame (D30)
+
+`bin` is NOT in a consistent unit across cities. The 51-city audit
+(2026-05-23, fitter at `dashbox_ml/datasets/bin_frames.py`, calibration
+output at `config/bin_frames.json`) found three cohorts:
+
+| Cohort | Count | Cities |
+|---|---|---|
+| `clean_fahrenheit` | **11** | atlanta, austin, chicago, dallas, denver, houston, los-angeles, miami, nyc, san-francisco, seattle (all US) |
+| `clean_celsius` | **32** | london, paris, tokyo, jakarta, singapore, hong-kong, beijing, madrid, milan, munich, moscow, … |
+| `mixed` (D31) | **7** | helsinki, jeddah, mexico-city, qingdao, seoul, taipei, tokyo (LOW only) |
+| `no_data` | 1 | lagos (D17 — collector stale) |
+
+**Operational consequence (pre-D27):** FusionEngine compared `pred_m1`
+(Celsius — m1 trained on `label_actual_temp_c` from the airport station
+in Celsius) against the raw `bin` column. In US cities `bin` is
+Fahrenheit (range 41-114), so `z ≈ −50` and `model_prob ≈ 0` →
+**every signal silently NO_TRADE in 11 US cities (≈21 % of market
+coverage).**
+
+**Current handling (post-D27, per-city architecture):** m1's target was
+shifted to `winning_bin` (`multi_trainer.py:41`, `city_trainer.py:24`).
+Per-city training means each city's m1 learns in its own bin frame
+(NYC → Fahrenheit bins; London → Celsius bins). FusionEngine CDF is
+invariant — `pred_m1` and `bin` are now in the same per-city scale.
+**`model_scope: per_city` is therefore load-bearing for correctness**;
+`model_scope: global` would mix Celsius and Fahrenheit targets and is
+deprecated until D30.Step2 resolves the architecture question
+(canonical-Celsius global frame via `bin_celsius_center`, or formal
+retire of the global path). No global `models/baseline_v1/` directory
+exists in operational use today.
+
+**D31 mixed cohort** is excluded from cross-city evaluation pools
+(`config/d31_excluded_cities.yaml`) until their bin-spec forensics
+close. Per-city training is **not** blocked for these cities; only
+cross-city aggregates (D6 validation, D20 day-30 diagnostics) consult
+the exclusion list to avoid silently mixing incomparable scales.
+
+The fitted `(a, b)` per `(city, market_type)` in
+`config/bin_frames.json` defines the **canonical Celsius mapping**
+`bin_celsius_center = a*bin + b` for any future global-frame
+architecture; today it serves as a diagnostic / regression-test
+anchor and as the D30.Step2 decision input.
+
 ## 5. Virtual Shadow Trading Execution Framework (`execution/shadow_executor.py`)
 
 A risk-free, chronologically safe simulated trading framework designed to replay historical snapshots with full high-fidelity alignment:

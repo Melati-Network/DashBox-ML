@@ -1326,7 +1326,13 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 > - Implement **Forecast Revision Momentum** (`fc_revision_momentum`) measuring GFS/ECMWF peaks against prior runs to capture model convergence direction.
 > - Implement **Climatology Anomaly Lookup** by creating a compact `config/climatology.json` profiles map (30-year monthly mean & standard deviation per city) to replace the `climatology_zscore` `NaN` placeholder with true behavioral anchors.
 
-## D27 — Sensor-to-Settlement Calibration via Winning Bin Target Shift 🟢 (resolved 2026-05-23)
+## D27 — Sensor-to-Settlement Calibration via Winning Bin Target Shift 🟢 (resolved 2026-05-23; **premise corrected 2026-05-23 — see audit box**)
+> ⚠️ **AUDIT CORRECTION (2026-05-23, surfaced D30+D31).** The register text below states the bug was "Open-Meteo sensor basis-risk on `label_actual_temp_c`". **That premise is empirically incorrect.** Inspection of all 51 labels: `label_actual_temp_c` is populated **303,543 / 303,543 rows from `resolved_actual_temp_c` (= the official Polymarket airport station)**, **zero rows** from Open-Meteo `actual_temp_c` — `generator.py:101-102` always prefers the resolution table. Open-Meteo only feeds the `obs_temp` feature, never the m1 target. There was no sensor basis-risk on the target.
+>
+> **The bug D27 *actually* fixed** — by accident, via per-city retraining — is a **bin reference-frame inconsistency** across cities: 11 US cities use a Fahrenheit-scale `bin` column (range 41-114), the other 40 use Celsius / custom layouts. Pre-D27 m1 predicted Celsius globally, so FusionEngine `z = (pred_celsius − bin_fahrenheit)/sigma ≈ −50` → all US-city signals silently NO_TRADE. D27's per-city `winning_bin` target happened to align prediction and `bin` in each city's local frame.
+>
+> **Status of the fix:** the operational outcome (US cities can now emit non-zero `model_prob` after retrain) is correct and retained. The structural root cause is now tracked separately under **D30** (per-city bin reference frame, canonical fitted mapping); the 6 cities with neither pure-F nor pure-C layouts are tracked under **D31**. D27 stays 🟢 because its code change is sound; D30 closes the *why* and addresses the still-pending operational retrain of NYC / Miami / 9 other US cities (today only london is post-D27 on disk).
+>
 > **RESOLVED.** `m1_temp_regression` target shifted from `label_actual_temp_c` (Open-Meteo) to `winning_bin` (Polymarket's official airport-station settlement) inside BOTH `dashbox_ml/training/multi_trainer.py:41` and `dashbox_ml/training/city_trainer.py:24` — single one-line change per file, kept in lockstep. Open-Meteo's 0.4-1.6 °C station-basis bias is now absorbed by the model rather than baked into its target.
 >
 > **Why the rest of the engine is invariant.** `winning_bin` is integer-bin-space (= integer °C for this market family), the SAME space the FusionEngine CDF operates in (`norm.cdf((pred_m1_temp_regression - bin)/sigma)`, fusion.py:175). The mapping is therefore semantic-only: m1 now predicts "what bin the station will read" instead of "what Open-Meteo will read", and the CDF treats those identically. Target-only use is structurally safe — `trainer.py:115` excludes `target_col` from the auto-selected feature set, so the LEAK_COLS membership of `winning_bin` (post_resolution_truth) cannot reach features.
@@ -1369,6 +1375,133 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 > - Develop a lightweight feature extraction pipeline (e.g. using OpenCV or simple CNN embeddings) to convert raw cloud images into a low-dimensional feature vector (e.g., optical cloud density, cloud cover fraction).
 > - Integrate these image-derived features into `FeatureFactory` under a new `satellite_visuals` feature group.
 > - Verify that these visual features do not introduce target leakage and pass all D10/D20 safety guards.
+
+## D30 — Bin reference frame is per-city (Fahrenheit US / Celsius rest / mixed) and undocumented 🟡 (surfaced 2026-05-23 during D27 audit; Step 1+3+4 landed 2026-05-23)
+
+> **🟡 PARTIAL — calendar-decoupled work DONE (Steps 1, 3, 4); architecture
+> decision (Step 2) gated by D6.** The fitter `dashbox_ml/datasets/
+> bin_frames.py` and CLI `scripts/build_bin_frames.py` are in tree;
+> `config/bin_frames.json` is generated from all 51 raw DBs;
+> `tests/test_d30_bin_frames.py` has **34/34 green** (synthetic +
+> real-DB integration + JSON↔YAML sync invariant + 11-US-cohort guard).
+> `ARCHITECTURE.md §4.1 Bin reference frame` documents the three cohorts.
+> All 11 US Fahrenheit cities have been operationally retrained
+> (`scripts/train_cities.py --city <c> --force`) → m1 `target_col=
+> winning_bin`, FusionEngine CDF distribution proven non-zero
+> end-to-end (NYC pred_m1≈66 F vs bin 60-72 F → model_prob ∈ [0, 0.29,
+> 1.0]; pre-D27 NYC: identically 0 across the slice). Step 2 — choose
+> between (a) keep D27 per-city architecture vs (b) revert m1 target
+> to `label_actual_temp_c` continuous with `bin_celsius_center` in
+> FusionEngine — stays **D6-gated**: no validated edge to compare
+> architectures on yet, by audit standing rule.
+
+> **Fitter empirical output (2026-05-23 from `config/bin_frames.json`):**
+>
+> | Cohort | n | Cities |
+> |---|---|---|
+> | `clean_fahrenheit` | **11** | atlanta, austin, chicago, dallas, denver, houston, los-angeles, miami, nyc, san-francisco, seattle |
+> | `clean_celsius` | **32** | london, paris, tokyo, jakarta, singapore, hong-kong, beijing, madrid, milan, munich, moscow, … |
+> | `mixed` (→ **D31**) | **7** | helsinki, jeddah, mexico-city, qingdao, seoul, taipei, tokyo (LOW) |
+> | `no_data` | 1 | lagos (D17 collector-stale) |
+>
+> The fitter classifies via **median residual** under both unit
+> hypotheses (Celsius: `actual − bin`; Fahrenheit: `actual − (bin−32)/1.8`),
+> with `_MEDIAN_RESIDUAL_TOL=2.0 °C`. Median (not OLS coefficient or
+> IQR) was chosen after observing Chicago HIGH: OLS slope `-0.124` is
+> catastrophic noise (bin layout has non-uniform step 1/2) but
+> `median(actual − (bin−32)/1.8) = -0.17 °C` correctly identifies it
+> as clean Fahrenheit. IQR / `residual_std` are diagnostic only — they
+> do **not** gate classification (chicago IQR ≈ 12 °C is forecast noise,
+> not a unit signal).
+
+> **Context:** Surfaced during the 2026-05-23 audit of D27's resolution. D27 was registered with the premise "Open-Meteo sensor basis-risk on `label_actual_temp_c`", but empirical inspection of all 51 raw SQLite DBs revealed the premise was **incorrect** (`label_actual_temp_c` is populated 303,543 / 303,543 rows from `resolved_actual_temp_c` = the official station, NOT Open-Meteo). The bug D27 actually fixed — by accident, via per-city retraining on `winning_bin` — is a **bin reference-frame inconsistency** between cities that the codebase has *never* documented or handled.
+
+> **Context:** Surfaced during the 2026-05-23 audit of D27's resolution. D27 was registered with the premise "Open-Meteo sensor basis-risk on `label_actual_temp_c`", but empirical inspection of all 51 raw SQLite DBs revealed the premise was **incorrect** (`label_actual_temp_c` is populated 303,543 / 303,543 rows from `resolved_actual_temp_c` = the official station, NOT Open-Meteo). The bug D27 actually fixed — by accident, via per-city retraining on `winning_bin` — is a **bin reference-frame inconsistency** between cities that the codebase has *never* documented or handled.
+
+> **Evidence — 51-city `bin` unit audit (2026-05-23):**
+>
+> | Category | Cities | n | Empirical signature |
+> |---|---|---|---|
+> | **Fahrenheit** | atlanta, austin, chicago, dallas, denver, houston, los-angeles, miami, nyc, san-francisco, seattle | **11 US cities** | `bin` range 41-114, `actual_temp_c` 11-35 °C; `(actual − (bin−32)/1.8)` median ≈ 0 |
+> | Celsius | london, paris, tokyo, singapore, jakarta, hong-kong, beijing, madrid, munich, milan, moscow, ankara, busan, … | 35 cities | `bin` range 0-30 ≈ `actual_temp_c`, median diff < 1 °C |
+> | Mixed / custom-layout | amsterdam, helsinki, jeddah, mexico-city, qingdao, seoul | 6 cities | neither pure Celsius nor pure Fahrenheit — see D31 |
+>
+> **Spot-check (NYC raw resolutions table):** `(winning_bin=95, actual_temp_c=35.0)` → 95 °F = 35 °C ✓; `(94, 35.0)` → 94 °F = 34.4 °C ≈ 35 ✓; `(52, 11.0)` → 52 °F = 11.1 °C ≈ 11 ✓. **Spot-check Miami:** `(92, 33.0)` → 92 °F = 33.3 °C ≈ 33 ✓; `(86, 29.0)` → 86 °F = 30.0 °C ≈ 29 (off ~1 °C — bin layout has non-uniform width, see below).
+>
+> **NYC bin layout is NOT integer-Fahrenheit 1-to-1.** `bin_tokens.bin` for NYC ranges 41-114 across 46 unique values (= average spacing 1.6, not 1.0). Sample: `[41,42,43,44,46,…,106,108,110,112,114]` — step-1 in the low range, step-2 in the high. Polymarket NYC weather markets use a **custom non-uniform F-scale layout** that the codebase has no canonical mapping for.
+>
+> **No existing handling.** `grep -rn 'fahrenheit\|celsius\|to_celsius'` across the entire `dashbox_ml/` package returns **zero hits**. The aligner (`dashbox_ml/aligner/core.py:95-99`) joins `bin_tokens.bin` straight-through with no transform. The bug has existed since the first ingestion pipeline.
+
+> **Impact (silent bug class A — operational, pre-D27):**
+> 1. **m1 was trained globally on `label_actual_temp_c` (always Celsius, from the station).** At inference, FusionEngine `z = (pred_celsius − bin) / sigma` (`fusion.py:175`) was comparing Celsius prediction against Fahrenheit bin in 11 US cities → z ≈ −50 → `model_prob ≈ 0` → **every signal NO_TRADE in NYC / Miami / Chicago / SF / Seattle / Houston / Dallas / Denver / LA / Atlanta / Austin** (≈ 21 % of market coverage). Verified by current `models/nyc/registry.json` + `models/miami/registry.json` still showing pre-D27 `target_col=label_actual_temp_c` and a manual signal sweep that produced 0 BUY_YES on NYC tail data.
+> 2. **D27's per-city retrain (target = `winning_bin`) accidentally repaired this** because the new target shares the bin's reference frame in *each* city's own scale. London model trains on bin-Celsius; the new (post-D30 retrain) NYC model would train on bin-Fahrenheit. Per-city training is the *de facto* deployed mode (no `models/baseline_v1/` global directory exists on disk), so the operational impact of D27 is positive — but the **architectural reason it works is unstated** in the D27 register text.
+> 3. **Global training (`model_scope=global`, the config default at `config/config.yaml:258`) is now *more* poisoned, not less.** Post-D27 the global path mixes Celsius and Fahrenheit targets into one regression objective; if anyone ever flips back to global, m1 becomes incoherent. D27's per-city architecture is now load-bearing for correctness without that being documented in `ARCHITECTURE.md`.
+> 4. **Information loss continuous → integer.** `resolved_actual_temp_c` has 138 unique values; `winning_bin` has 58. Median `|resolved − winning_bin|` ≈ 0.5-1.4 °C per city. Sub-bin granularity is gone. Acceptable as a workaround, not as a long-term frame.
+>
+> **Acceptance D30:**
+> - **Step 1 (audit, calendar-decoupled, do now):** Add a fitted-per-city `bin_celsius_center` derived column (regression of `(winning_bin, actual_temp_c)` pairs per `(city, market_type)`) to the aligner output. Persist the fitted (slope, intercept) coefficients to a canonical `config/bin_frames.json` (one entry per `city` × `market_type`, with a confidence flag for the 6 mixed cities — those route to **D31**).
+> - **Step 2 (decide architecture, before D30.Step 3):** Pick ONE: (a) keep D27's per-city `winning_bin` target as the long-term frame; or (b) revert m1 target to `label_actual_temp_c` (continuous, Celsius) AND change FusionEngine to compute `z = (pred_celsius − bin_celsius_center) / sigma`, restoring sub-bin granularity. Decision blocked by D6 (no validated edge yet); document the decision rationale in ARCHITECTURE.md `§ Bin reference frame`.
+> - **Step 3 (close):** Either way — `ARCHITECTURE.md` adds an explicit `§ Bin reference frame` subsection enumerating per-city units; `config/config.yaml model_scope` default flipped to `per_city` (or `global` formally retired) with a one-line comment explaining the D30 reason; a regression test (`tests/test_d30_bin_frame.py`) asserts the per-city fit is within tolerance for known-good cities and explicitly skips the D31-tracked mixed cohort.
+> - **Step 4 (operational rollout, post-decision):** Retrain the 11 US Fahrenheit cities (`scripts/train_cities.py --city <nyc|miami|chicago|…> --force`) so the D27 fix is realised on disk (today only london is post-D27). Sanity-check via end-to-end inference that NYC / Miami can emit non-zero `model_prob` on plausible bins (regression of the silent NO_TRADE bug).
+>
+> **Cross-refs:** is the structural root cause D27 surfaced; **gates** the D31 mixed-cohort investigation (D31 = the cities D30 cannot fit cleanly); informs the `ARCHITECTURE.md` `model_scope` decision; the global-training path's incoherence ties into **D6** validation planning (do not D6-validate a globally-trained model under the current schema).
+
+## D31 — Seven cities have bin layouts that are neither pure Celsius nor pure Fahrenheit 🟡 (surfaced 2026-05-23 during D30 audit; Step 3 landed 2026-05-23)
+
+> **🟡 PARTIAL — Step 3 (provisional exclusion list) DONE; Steps 1, 2, 4
+> pending.** `config/d31_excluded_cities.yaml` (v1) is in tree, in sync
+> with `config/bin_frames.json` (`cohort == "mixed"`) via the
+> `test_bin_frames_json_and_d31_yaml_in_sync` test invariant.
+> Per-city training continues for these 7 cities (m1's `winning_bin`
+> target still works inside each city's local frame). Only **cross-city
+> evaluation pools** (D6 validation, D20 day-30 diagnostics) must
+> consult the exclusion YAML. The data-forensics (Step 1) and the
+> structural reconciliation (Steps 2, 4) remain open.
+
+> **Cohort changed during the audit (2026-05-23): 7 cities, not 6.**
+> The initial 51-city `mean`-based audit estimated 6 mixed cities
+> (amsterdam, helsinki, jeddah, mexico-city, qingdao, seoul). The
+> empirical `median`-based fitter found:
+>
+> | City | Mixed reason | Status |
+> |---|---|---|
+> | helsinki | HIGH median(C) = +2.6 °C (systematic bias) | confirmed mixed |
+> | jeddah | HIGH median(C) = +2.7 °C | confirmed mixed |
+> | mexico-city | HIGH median(C) = +4.65 °C (large bias) | confirmed mixed |
+> | qingdao | HIGH median(C) = +2.6 °C | confirmed mixed |
+> | seoul | HIGH median(C) = −7.7 °C (largest bias; bin = forecast band?) | confirmed mixed |
+> | **taipei** | HIGH median(C) = −2.9 °C | **new**; verify post-D7 re-pull (5 resolutions post-recovery) |
+> | **tokyo** | HIGH=clean_celsius but **LOW** (n=3) median(C) = −2.9 °C | **new**; small LOW sample drove it — re-evaluate as data accrues |
+> | ~~amsterdam~~ | HIGH median(C) = +2.0 °C (boundary; classified clean_celsius) | **graduated OUT** — monitor next refresh |
+
+> **Context:** Surfaced as the D30 audit residue. Of the 51 cities, 11 fit clean Fahrenheit (US), 35 fit clean Celsius, and **6 cities cannot be classified by a simple unit-conversion model**: `amsterdam`, `helsinki`, `jeddah`, `mexico-city`, `qingdao`, `seoul`. They need a separate investigation because they will break any single-rule D30 fitter.
+
+> **Evidence (raw `data/raw/<city>.db` resolutions table, 2026-05-23):**
+>
+> | City | `market_type` | n | `winning_bin` range | `actual_temp_c` range | mean(actual − bin) | Plausible explanation |
+> |---|---|---|---|---|---|---|
+> | seoul | HIGH | 5 | 20-26 | 13.8-17.9 °C | **−6.84 °C** | Forecasted peak much higher than realised; or bin = forecast band, not station bin |
+> | seoul | LOW | 2 | 14-15 | 11.9-13.1 °C | −2.00 °C | Clean Celsius-ish |
+> | mexico-city | HIGH | 6 | 19-29 | 26.0-30.9 °C | **+5.00 °C** | Bin spaced/centred differently or systematic forecast underbias |
+> | amsterdam | HIGH | 6 | 11-19 | 11.3-21.6 °C | +1.83 °C | Bin = lower-edge with width ≈ 2 °C? |
+> | helsinki | HIGH | 6 | 15-19 | 18.6-24.4 °C | +2.6 °C | Similar pattern |
+> | jeddah | HIGH | 6 | 34-40 | 36.8-44.5 °C | +2.7 °C | Same |
+> | qingdao | HIGH | 6 | 19-24 | 20.8-26.2 °C | +2.6 °C | Same |
+>
+> Crucially the `(actual − (bin−32)/1.8)` Fahrenheit-test median is also large (> 20 °C) for these cities — so they are **not** an unrecognised Fahrenheit cohort. The pattern is consistent with one of: (a) market specifies bin as a forecast band (e.g., "peak ∈ [bin, bin+W]") not a rounded station value; (b) bin width ≠ 1 °C; (c) Polymarket internal definition for these cities differs from the standard layout the 46 other cities follow; (d) `resolutions.actual_temp_c` was recorded against a different sensor / period than the bin's nominal target (e.g., bin tracks peak, actual recorded as midday).
+
+> **Impact:**
+> - Even under D27 (per-city training on `winning_bin`), m1 in these 6 cities is regressing a target that does **not** align with the standard "predict peak temperature" semantics — model features (forecast, observation) are calibrated to Celsius station readings, but the target offset varies by 2-7 °C with unknown structure. m1 will either (i) learn the offset implicitly (fine if the offset is stable), or (ii) underperform with no warning (likely under D6 stationarity assumptions — D20).
+> - Any backtest or D6 validation that pools these 6 cities with the 45 well-fitted cities will silently mix two regimes.
+> - The D30 per-city fitter cannot close cleanly until these 6 are diagnosed; **D30 explicitly excludes them**.
+
+> **Acceptance D31:**
+> - **Step 1 (data forensics):** Pull the Polymarket public market spec for one resolved market per city in the cohort (e.g., `seoul HIGH 2026-05-15` for `winning_bin=14`) and document the exact stated bin rule — band? width? sensor? — in `docs/D31_FORENSICS.md`. This is read-only investigation against the Polymarket UI / their public CLOB metadata; no code change yet.
+> - **Step 2 (collector diagnosis):** If the bin rule differs from the assumed "rounded station °C" everywhere else, decide whether the collector should normalise on ingest (translate the band to canonical units) or carry the raw label with a `bin_layout_id` per market. The trade-off is identical to the D30 architecture decision — keep one consistent for both.
+> - **Step 3 (exclusion vs inclusion):** Until Step 1+2 are done, the 6 cohort cities are **excluded** from any cross-city aggregate metric (D20 day-30 diagnostic, D6 validation pool), with the exclusion list pinned in `config/d31_excluded_cities.yaml`. They are not banned from training (m1 still runs per-city), only from cross-city *evaluation* claims.
+> - **Step 4 (close):** Either (a) re-include all 6 with a corrected `bin_celsius_center` (when the forensics + collector reconciliation lands), or (b) permanently exclude any city whose market spec is structurally incompatible with the YES-bin-prediction strategy.
+>
+> **Cross-refs:** child of **D30** (D30 unblocks the layout audit; D31 is the residue D30 cannot resolve mechanically); **gates** D6 / D20 cross-city evaluation pool composition; informs **D17 / D19** (cohort newest-tick predicates that already operate per-city should also know about D31-excluded cities). **Calendar-decoupled** — Step 1's data forensics can be done now without waiting on D6.
 
 ---
 
