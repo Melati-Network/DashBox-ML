@@ -77,7 +77,9 @@ class FeatureFactory:
             bid_depth / total_depth,
             0.5,
         )
-        df["bid_ask_ratio"] = np.where(ask_depth > 0, bid_depth / ask_depth, 1.0)
+        bid_ask_ratio = np.where(ask_depth > 0, bid_depth / ask_depth, 1.0)
+        # D25: Cap depth imbalance ratio to max 10x (bounds: 0.1 to 10.0) to neutralize spoofing walls
+        df["bid_ask_ratio"] = np.clip(bid_ask_ratio, 0.1, 10.0)
 
         # All rolling features computed in a single groupby pass for efficiency
         df = self._compute_all_rolling(df)
@@ -116,7 +118,7 @@ class FeatureFactory:
 
         # Pressure trend
         # Observation recency (inverse of lag)
-        df["obs_recency"] = 1.0 / (df.get("obs_lag_minutes", 1).clip(lower=1))
+        df["obs_recency"] = 1.0 / (df.get("obs_lag_minutes", pd.Series(1.0, index=df.index)).clip(lower=1.0))
 
         return df
 
@@ -150,9 +152,9 @@ class FeatureFactory:
         df["delta_ecmwf_icon"] = ecmwf - icon
         df["delta_gfs_icon"] = gfs - icon
 
-        # Forecast age features
-        df["fc_age_sqrt"] = np.sqrt(df.get("fc_age_hours", 0).clip(lower=0))
-        df["fc_age_squared"] = df.get("fc_age_hours", 0) ** 2
+        fc_age = df.get("fc_age_hours", pd.Series(0.0, index=df.index))
+        df["fc_age_sqrt"] = np.sqrt(fc_age.clip(lower=0.0))
+        df["fc_age_squared"] = fc_age ** 2
 
         return df
 

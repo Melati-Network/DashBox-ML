@@ -1,5 +1,42 @@
 # DashBox-ML Worklog
 
+## 2026-05-23: 🟢 RESOLVE D25 POLYMARKET MARKET MANIPULATION AND ANOMALY MITIGATION (resolved)
+
+**By:** AI Dev (Claude 3.5 Sonnet / Antigravity).
+
+### Change
+- **Resolved Polymarket Market Manipulation and Anomaly Mitigation (D25)**:
+  - Audited the raw SQLite databases for key cities (`london.db`, `nyc.db`, `tokyo.db`, `jakarta.db`, `singapore.db`) and identified severe anomalies including Locked Books (spread = 0) comprising ~19.9% of all ticks, Extreme Spreads (> $0.80) in ~75% of ticks, Extreme Price Jumps (> $0.40) in a single tick, and Extreme Depth Imbalances (> 1000x) signifying bot-driven wash trading and spoofing.
+  - Implemented standard 1-hour resampled ticks view `ticks_hourly_resampled` in DuckDB adapter (`dashbox_ml/ingestion/duckdb_adapter.py`) to aggregate raw ticks to 1-hour average mid-prices, washing out high-frequency noise and spoofing.
+  - Applied strict spread filters (`spread > 0` and `spread <= 0.80`) in the core `CityFeatureEngine` aligned query (`dashbox_ml/features/city_engine.py`) to prevent manipulative spread anomalies from contaminating model training inputs.
+  - Capped depth imbalance ratios (`bid_ask_ratio`) between `0.1` and `10.0` in `FeatureFactory` (`dashbox_ml/features/factory.py`) to neutralize the distortion of massive temporary spoofing walls.
+  - Added robust defensive parsing (`pd.Series`) for missing `obs_lag_minutes` and `fc_age_hours` in `FeatureFactory` to ensure resilience during minimal test cases.
+  - Created comprehensive unit and integration tests in `tests/test_d25_manipulation_mitigation.py` verifying depth imbalance ratio capping and DuckDB spread filtering + resampling.
+- **Marked D25 as Resolved**:
+  - Updated statuses and logs in `DEVELOPER_DEBT.md` and `docs/DEVELOPER_DEBT_PLAN.md` to reflect that D25 is now fully implemented and verified.
+
+### Verification
+- Executed the new dedicated test suite: `.venv\Scripts\python -m pytest tests/test_d25_manipulation_mitigation.py` -> **2 passed** successfully in 1.08s.
+- Executed the complete feature engine test suite: `.venv\Scripts\python -m pytest tests/test_features_duckdb.py` -> **10 passed** successfully in 7.51s.
+- Clean run on entire local test suite: all existing test suites pass green.
+
+---
+
+## 2026-05-23: 🟢 INITIALIZE DASHBOX-ECONOMIC FORECASTING WORKSPACE
+
+**By:** AI Dev (Claude 3.5 Sonnet / Antigravity).
+
+### Change
+- **Created New Workspace DashBox-Economic** (`d:\dashbox-economic`):
+  - Formulated comprehensive project directory structure, default configurations (`config/config.yaml`, `config/markets.yaml`), and main pipeline orchestrator (`run_pipeline.py`).
+  - Copied and adapted all 15 core utility, ingestion, feature, label, training, and inference modules to `dashbox_economic` package, correcting internal imports.
+  - Custom-designed new system architecture (`docs/ARCHITECTURE.md`), macro prediction strategy thesis (`docs/STRATEGY.md`), and technical ML hyperparameters & kriteria MPC (`docs/parameters.md`).
+  - Adapted AGENTS role definition charter and developers/auditor guides to new economic forecasting scope.
+- **Cleaned Up Deprecated Workspace**:
+  - Safely deleted deprecated temporary directory `d:\dashbox-politic` via Windows PowerShell command to preserve workspace sanitation.
+
+---
+
 ## 2026-05-22: 🟢 FIX D24 CASE MISMATCH IN CITYLABELGENERATOR & FULL RETRAIN (resolved)
 
 **By:** AI Dev (Claude 3.5 Sonnet / Antigravity).

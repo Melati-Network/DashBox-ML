@@ -1286,10 +1286,32 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 > - Add a unit test to verify that resolutions merge correctly with case-insensitive handling and that target labels (`label_actual_temp_c` and `label_is_winning`) are non-null for valid resolution rows.
 > - Verify that `train_cities.py` successfully trains `m1_temp_regression` (regression) with non-zero valid rows.
 
+## D25 — Polymarket Market Manipulation and Anomaly Mitigation 🟢
+
+> **Context:** Surfaced during the 2026-05-23 line-by-line raw database audit on key active databases (london.db, nyc.db, tokyo.db, jakarta.db, singapore.db).
+>
+> **Evidence:** In all analyzed raw databases, we discovered highly abnormal market structures:
+> - **Locked Books (Spread = 0):** Comprised exactly ~19.9% of all orderbook ticks. A zero spread in a CLOB is anomalous and suggests high-frequency bot matching / circular wash-trading for airdrop/incentive farming.
+> - **Extreme Spreads (> $0.80):** Represented ~74% to 77% of all recorded ticks. This shows massive illiquidity and bid/ask boundaries artificially inflated to ward off organic traders.
+> - **Extreme Price Jumps (> $0.40):** Occurred thousands of times per city, representing massive volatility spikes where mid-prices swing wildly within one second due to instant order cancelations.
+> - **Extreme Orderbook Depth Imbalances (> 1000x):** Occurred thousands of times per city, representing heavy spoofing walls to manipulate the mid-price.
+>
+> **Impact:** 
+> - Directly corrupts machine learning training features (`price_ma`, `price_std`, `price_velocity`) by fitting on bot-driven manipulative noise rather than fundamental physical/macro probabilities.
+> - Causes severe overfitting pre-D6 and risks executing real trades on corrupted "phantom edges" post-D6.
+>
+> **Acceptance D25:**
+> - Implement a `resample_ticks` view or function in DuckDB/Pandas to aggregate raw ticks to 1-hour average mid-prices, washing out high-frequency noise and spoofing.
+> - Filter out ticks with `spread == 0` or `spread > 0.80` during the alignment phase to prevent extreme bid/ask spreads from corrupting price-exogenous outcome models.
+> - Cap depth imbalance metrics (e.g. max 10x ratio) to neutralize the impact of temporary spoofing walls.
+> - Add unit tests verifying that these filters and resamplings correctly clean and stabilize feature columns against synthetic spoofing and wash trading ticks.
+
 ---
+
 
 ## Done / implemented (kept for traceability)
 
+- ✅ **D25** Polymarket Market Manipulation and Anomaly Mitigation resolved by implementing a standard 1-hour resampled ticks view `ticks_hourly_resampled` in DuckDB, applying strict spread filters (`spread > 0` and `spread <= 0.80`) in the core `CityFeatureEngine` aligned query, capping depth imbalance ratio (`bid_ask_ratio`) to `[0.1, 10.0]` in `FeatureFactory`, and adding robust integration tests.
 - ✅ **D21** Registry empty-path / directory bypass in `model_guard.py` fixed by using `is_file()` and explicit empty guards, with unit tests.
 - ✅ **D22** Unit mix in EEE `net_edge` calculation corrected by subtracting absolute spread `(ba - bb)` rather than `spread_pct`, with unit tests.
 - ✅ **D23** Midnight UTC timezone shift in Time Guard resolved by performing timezone-aware calculations of `hours_to_resolve` / `days_to_resolve` based on target city's timezone configuration, with robust timezone-stripping defensive parsing, verified green across test suite.

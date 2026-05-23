@@ -80,6 +80,28 @@ class DuckDBIngestor:
                 PRIMARY KEY (city, timestamp, token_id)
             )
         """)
+        # D25: Create 1-hour resampled ticks view in DuckDB to aggregate raw ticks to 1-hour average mid-prices
+        conn.execute("""
+            CREATE OR REPLACE VIEW ticks_hourly_resampled AS
+            SELECT 
+                city,
+                date_trunc('hour', timestamp) AS timestamp,
+                token_id,
+                bin,
+                side,
+                avg(best_bid) AS best_bid,
+                avg(best_ask) AS best_ask,
+                avg(bid_depth) AS bid_depth,
+                avg(ask_depth) AS ask_depth,
+                avg((best_bid + best_ask) / 2.0) AS mid_price
+            FROM ticks
+            WHERE best_bid > 0.001 
+              AND best_ask > 0.001 
+              AND best_ask >= best_bid
+              AND (best_ask - best_bid) > 0.0
+              AND (best_ask - best_bid) <= 0.80
+            GROUP BY city, date_trunc('hour', timestamp), token_id, bin, side
+        """)
         # observations
         conn.execute("""
             CREATE TABLE IF NOT EXISTS observations (
