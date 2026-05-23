@@ -24,7 +24,7 @@
 
 ```mermaid
 flowchart TD
-    VPS["VPS collector"] -->|"sync_vps_delta.py<br/>(delta-append)"| RAW["data/raw/*.db<br/>per-city SQLite — ARCHIVE / source of truth<br/>51 cities (taipei quarantined, D7 🟡)"]
+    VPS["VPS collector"] -->|"sync_vps_delta.py<br/>(delta-append)"| RAW["data/raw/*.db<br/>per-city SQLite — ARCHIVE / source of truth<br/>51 cities (taipei fully restored, D7 🟢)"]
     RAW -->|"run_ingestion.py<br/>(incremental, dedup, drops heavy JSON)"| DUCK["pipeline/db/*.duckdb<br/>training accumulator (derived)"]
     DUCK --> ALIGN["Aligner<br/>(dashbox_ml/aligner)"]
     ALIGN --> LBL["Labels<br/>(labels)"]

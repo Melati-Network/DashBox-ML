@@ -233,8 +233,7 @@ remain are tracked with evidence in
 
 - **Data sufficiency (D6)** — no metric trustworthy until ≥ ~80 days
   (≈ 2026-08-03); the single hard gate.
-- **`taipei.db` corrupt (D7, 🟡)** — quarantined; 50/51 cities run;
-  needs a maintainer VPS re-pull (runbook in `WEEKLY_MAINTENANCE.md`).
+- **`taipei.db` fully recovered (D7, 🟢)** — restored and verified; all 51/51 active cities are now processed cleanly in the pipeline.
 - **Live BUY_NO / aligner NO-spine (D12.4)** — measurable now via the
   clean dataset + RR backtest; the live-pipeline NO grain is a
   deliberate D6-era change.
@@ -284,7 +283,6 @@ gated** and tracked in
 - Post-D6: re-run + re-audit on a leak-free walk-forward, then
   calibrate thresholds / prob_win / risk models on real edge
   (plan Phase 4 — D12.1/.2/.3/.5, D14 #5, D13.1–.4).
-- Maintainer action: re-pull `taipei.db` (D7).
 
 This README is intentionally numbers-free; do not add metrics/PnL here
 before D6.

@@ -175,10 +175,7 @@ the GATE. (`analyze_ingestion._integrity_problem` runs
 4. Re-run Step 2; confirm the city is no longer `CORRUPT` and its
    span/rows look sane before Step 3.
 
-> 📌 **Open item (D7):** `data/raw/_corrupt/taipei.db.corrupt-2026-05-17`
-> is quarantined; restoring taipei (51/51 cities) requires the VPS
-> re-pull above — a maintainer action with VPS credentials, tracked in
-> `docs/DEVELOPER_DEBT.md` D7 until done.
+> 📌 **Open item (D7):** **Fully Resolved.** The `taipei.db` database has been fully restored from the VPS and verified healthy. All 51/51 active cities are now processed cleanly in the pipeline with no corrupt databases.
 
 ### Step 3 — Ingest into the DuckDB training store (2–10 min)
 ```powershell

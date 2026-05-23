@@ -55,7 +55,7 @@ RAW_DIR = Path("D:/DashBox-ML/data/raw")
 CONFIG_PATH = Path("D:/DashBox-ML/config/config.yaml")
 RESCALE_DAYS = 120.0          # > 80 (D6 gate) and > 15 (m3 guard)
 GROUP_COLS = ["city", "target_date"]
-# Smallest healthy cities — keeps the oracle fast. taipei excluded (D7).
+# Smallest healthy cities — keeps the oracle fast.
 CANDIDATE_CITIES = [
     "amsterdam", "houston", "mexico-city", "panama-city", "karachi",
     "san-francisco", "jeddah", "lagos",

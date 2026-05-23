@@ -1271,7 +1271,7 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 > - Add timezone-stripping defensive parsing to handle cases where DuckDB engine parses target date as tz-aware UTC.
 > - Verify all temporal tests, per-city pipelines, DuckDB, inference, and training tests pass green.
 
-## D24 — Case Mismatch in CityLabelGenerator 🔴
+## D24 — Case Mismatch in CityLabelGenerator 🟢 (resolved 2026-05-22)
 
 > **Context:** Surfaced during the 2026-05-22 training audit after the user reported that retraining enabled models resulted in `Skipping m1_temp_regression: only 0 valid rows` across all 51 cities.
 >
@@ -1286,7 +1286,7 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 > - Add a unit test to verify that resolutions merge correctly with case-insensitive handling and that target labels (`label_actual_temp_c` and `label_is_winning`) are non-null for valid resolution rows.
 > - Verify that `train_cities.py` successfully trains `m1_temp_regression` (regression) with non-zero valid rows.
 
-## D25 — Polymarket Market Manipulation and Anomaly Mitigation 🟢
+## D25 — Polymarket Market Manipulation and Anomaly Mitigation 🟢 (resolved 2026-05-23)
 
 > **Context:** Surfaced during the 2026-05-23 line-by-line raw database audit on key active databases (london.db, nyc.db, tokyo.db, jakarta.db, singapore.db).
 >
@@ -1311,6 +1311,7 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 
 ## Done / implemented (kept for traceability)
 
+- ✅ **D24** Case Mismatch in CityLabelGenerator resolved by normalizing resolutions `market_type` strings to lowercase prior to merging inside `CityLabelGenerator._merge_resolutions`, verified via dedicated case-insensitivity unit test assertions in `tests/test_labels_percity.py` preventing silent outcome training failures.
 - ✅ **D25** Polymarket Market Manipulation and Anomaly Mitigation resolved by implementing a standard 1-hour resampled ticks view `ticks_hourly_resampled` in DuckDB, applying strict spread filters (`spread > 0` and `spread <= 0.80`) in the core `CityFeatureEngine` aligned query, capping depth imbalance ratio (`bid_ask_ratio`) to `[0.1, 10.0]` in `FeatureFactory`, and adding robust integration tests.
 - ✅ **D21** Registry empty-path / directory bypass in `model_guard.py` fixed by using `is_file()` and explicit empty guards, with unit tests.
 - ✅ **D22** Unit mix in EEE `net_edge` calculation corrected by subtracting absolute spread `(ba - bb)` rather than `spread_pct`, with unit tests.

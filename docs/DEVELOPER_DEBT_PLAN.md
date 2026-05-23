@@ -101,7 +101,7 @@ Each step lands behind the **D10** test once D10 exists, so do D10 first.
 |---|---|---|---|
 | 1 | **D10** ✅ | `tests/test_d10_pipeline_smoke.py`: real raw DBs, timestamps rescaled ~120 d + forced signal path. 6/6 hard asserts (0 skips, ~10 s): m1+m3 trained & walk-forward, 0 leak/price cols, group OVERLAP=0, corr recorded, registry+artifacts written, backtest numeric. **DONE — regression gate now live for #2–#6 and Phase 2/3.** | done |
 | 2 | **D8** ✅ | `model_guard.py`: pre-train atomic snapshot+retention (wired in run_training); `check_registry_health` in run_inference refuses/loud-warns on missing/inconsistent/stale models. Config `snapshot_retain`/`strict_registry`. **DONE — 8/8 unit tests + D10 green.** | done |
-| 3 | **D7** 🟡 | Detector (`analyze_ingestion` → `CORRUPT`) + quarantine + `WEEKLY_MAINTENANCE.md` runbook + tests **DONE**; taipei `ticks` unrecoverable locally → **re-pull from VPS still open** (maintainer creds). | partial — 50/51 clean; taipei pending re-pull |
+| 3 | **D7** 🟢 | Detector (`analyze_ingestion` → `CORRUPT`) + quarantine + `WEEKLY_MAINTENANCE.md` runbook + tests **DONE**; taipei `ticks` fully recovered from VPS and verified healthy. | done |
 | 4 | **D14 (code)** ✅ | `utils/cost_model.py` (single source) used identically by fusion + backtest: `feeRate·p·(1−p)`, taker-only, maker 0, gas 0; D13.5 return-space gate wired. **DONE — 7/7 + D10 + backtest regression green.** Threshold NUMBER stays Phase 4. | done |
 | 5 | **D4** ✅ | `feature_policy.py`: declarative `FEATURE_GROUPS` + `allowed_for` roles; `banned_columns`/`assert_no_banned` single enforcement; trainer/multi_trainer consume it (no hardcoded copies). **DONE — 6/6 + regression.** | done |
 | 6 | **D5** ✅ | fusion records `corr(model_prob, market_prob)` on the live decision set (signal_breakdown.json), loud-warns ≥ `market_corr_warn`, opt-in `suppress_on_market_corr`. **DONE — 3/3 + regression.** | done |
@@ -250,7 +250,7 @@ real slippage; D1–D15 Acceptances closeable.
 | **D21** (Registry empty-path / directory bypass) | **post-audit** | no | 🟢 DONE 2026-05-21 — `model_guard.py` checks for non-empty string and uses `is_file()` check; added dedicated unit tests; all model_guard tests green. |
 | **D22** (Unit mix in EEE `net_edge` calculation) | **post-audit** | no | 🟢 DONE 2026-05-21 — corrected `fusion.py` `net_edge` calculation to subtract absolute spread `(ba - bb)` instead of percentage spread ratio; added test parity assert; all green. |
 | **D23** (Midnight UTC timezone shift in Time Guard) | **post-audit** | no | 🟢 DONE 2026-05-22 — resolved hours_to_resolve calculations using local timezone midnight at end of target date |
-| **D24** (Case Mismatch in CityLabelGenerator) | **post-audit** | no | 🔴 Case mismatch on market_type keys between features and resolutions |
+| **D24** (Case Mismatch in CityLabelGenerator) | post-audit | no | 🟢 DONE 2026-05-22 |
 | **D25** (Polymarket Market Manipulation and Anomaly Mitigation) | **1.5** | no | 🟢 DONE 2026-05-23 — filtered spread anomalies (0 or >0.80) in aligner SQL, implemented ticks_hourly_resampled 1h view in DuckDB, capped depth imbalance ratio to 10x, with robust unit tests |
 
 
