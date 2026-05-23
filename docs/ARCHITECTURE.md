@@ -99,7 +99,7 @@ and what columns reached each model.
 
 | Key | Type | Target | Role | Default | Sees `contract_price` / L2 / NO? |
 |---|---|---|---|---|---|
-| `m1_temp_regression` | regression | `label_actual_temp_c` | **spine** → price-free `model_prob` via `norm.cdf` | **ON** | ❌ never (price-exogenous) |
+| `m1_temp_regression` | regression | `winning_bin` (D27; was `label_actual_temp_c` ≤ 2026-05-23 — Open-Meteo basis-risk vs Polymarket airport-station settlement) | **spine** → price-free `model_prob` via `norm.cdf` (bin-space; invariant under D27 swap) | **ON** | ❌ never (price-exogenous) |
 | `m6_is_winning` | binary | `label_is_winning` | EXTENDED-hold selector only | **ON** | ❌ never |
 | `m7_is_impossible` | binary | `label_is_impossible` | hard FORCE_EXIT block | **ON** | ❌ never |
 | `m2_winning_bin` | multiclass | `label_winning_bin` | RETIRED (D9 — near-chance under group-disjoint; subsumed by m1 dist + m3) | **OFF** | ❌ never (if re-enabled) |

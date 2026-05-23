@@ -93,7 +93,7 @@ Two functional **roles** govern model training to protect the pipeline from circ
 
 | Model | Target Label | Objective Type | Firewall Role | Decision System Function |
 |---|---|---|---|---|
-| **m1** | `label_actual_temp_c` | Regression | Outcome (58 features) | **Core Spine**: Predicts peak temperature; output mapped via $\Phi$ to produce `model_prob`. |
+| **m1** | `winning_bin` (D27; was `label_actual_temp_c` ≤ 2026-05-23) | Regression | Outcome (58 features) | **Core Spine**: Predicts the Polymarket-settling bin (= integer °C); output mapped via $\Phi$ to produce `model_prob`. Pre-D27 the target was Open-Meteo `label_actual_temp_c`, which carried a 0.4-1.6 °C station-basis bias vs the official airport thermometer used to resolve contracts; switching to `winning_bin` removes that sensor mismatch. Fusion CDF is invariant — both targets share the integer-bin space. |
 | **m2** | — | — | **RETIRED (D9)** | Subsumed by m1 probability density and m3 return regression. |
 | **m3** | `label_realized_return_2h` | Regression | Return (73 features) | Predicted-return gate (active at $\ge 15$ days of data). |
 | **m4** | `label_prob_positive` | Binary | Return (73 features) | Calibrates win probability (confidence filter). |

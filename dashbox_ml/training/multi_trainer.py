@@ -36,9 +36,19 @@ class MultiTrainer:
         model_name = model_cfg.get("model_name", model_key)
         objective = model_cfg.get("objective", "regression")
 
-        # Map model key to target column
+        # Map model key to target column.
+        # D27: m1 regresses ``winning_bin`` (Polymarket's official airport
+        # station settlement), NOT ``label_actual_temp_c`` (Open-Meteo
+        # observation). Open-Meteo carries a 0.4-1.6 C sensor basis vs the
+        # station thermometer that resolves contracts; training on
+        # ``label_actual_temp_c`` calibrates the model to the wrong sensor.
+        # ``winning_bin`` is integer-bin-space (= integer C in this market
+        # family) so the fusion CDF ``norm.cdf((pred - bin)/sigma)`` keeps
+        # working unchanged. Target-only use: ``target_col`` is excluded
+        # from features in trainer.py:115, so the LEAK_COLS membership of
+        # ``winning_bin`` (post_resolution_truth) is structurally fine.
         target_map = {
-            "m1_temp_regression": "label_actual_temp_c",
+            "m1_temp_regression": "winning_bin",
             "m2_winning_bin": "winning_bin",
             "m3_return_2h": "label_realized_return_2h",
             "m4_prob_positive": "label_prob_positive",

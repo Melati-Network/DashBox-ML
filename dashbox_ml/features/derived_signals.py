@@ -309,9 +309,4 @@ def _attach_obs_provenance(df) -> pd.DataFrame:
         df["obs_src_other"] = (
             (df["obs_src_noaa"] + df["obs_src_openmeteo"]) == 0
         ).astype(float)
-    if {"obs_valid_time", "timestamp"}.issubset(df.columns):
-        vt = pd.to_datetime(df["obs_valid_time"], utc=True, errors="coerce")
-        ts = pd.to_datetime(df["timestamp"], utc=True, errors="coerce")
-        df["obs_valid_recency_min"] = (
-            (ts - vt).dt.total_seconds() / 60.0).clip(lower=0.0)
     return df

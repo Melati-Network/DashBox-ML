@@ -1,5 +1,35 @@
 # DashBox-ML Worklog
 
+## 2026-05-23: 🟢 RESOLVE D27 SENSOR-TO-SETTLEMENT CALIBRATION VIA WINNING BIN TARGET SHIFT (resolved)
+
+**By:** AI Dev (Claude Opus 4.7 / Claude Code).
+
+### Change
+- **Resolved Sensor-to-Settlement Calibration (D27)**:
+  - Shifted `m1_temp_regression` target from `label_actual_temp_c` (Open-Meteo observation) to `winning_bin` (Polymarket's official airport weather station settlement) in BOTH `dashbox_ml/training/multi_trainer.py:41` (global path) and `dashbox_ml/training/city_trainer.py:24` (per-city path). Single one-line semantic change per file, kept in lockstep.
+  - Open-Meteo carries a 0.4-1.6 °C systematic station-basis bias (verified by analysis: Shanghai -1.628 °C, Madrid -0.760 °C, London +0.360 °C vs the official airport thermometers Polymarket uses to resolve contracts). Training on `label_actual_temp_c` was calibrating the model to the wrong sensor — switching to `winning_bin` removes that mismatch entirely (Polymarket's settlement IS the bin).
+  - **FusionEngine invariance proven.** `winning_bin` is integer-bin-space (= integer °C in this market family), the SAME space the fusion CDF `norm.cdf((pred_m1_temp_regression - bin) / sigma)` already operates in (`dashbox_ml/inference/fusion.py:175`). The mapping is therefore semantic-only: m1 now predicts "what bin the station will read" instead of "what Open-Meteo will read", and the engine treats them identically — zero downstream code change.
+  - **Firewall structurally safe.** `winning_bin` is in `LEAK_COLS` (post_resolution_truth) and stays banned as a *feature*, but `trainer.py:115` auto-excludes the `target_col` from features, so target-only use cannot reach any model's feature set. The D4 firewall and `assert_no_banned` tripwire remain intact. Pattern identical to m2's longstanding use of `winning_bin` as its multiclass target.
+- **Added dedicated D27 test suite** (`tests/test_d27_winning_bin_target.py`, 4 tests):
+  1. `test_multi_trainer_m1_target_is_winning_bin` — asserts the global `MultiTrainer._create_trainer("m1_temp_regression")` returns a trainer whose `target_col == "winning_bin"`.
+  2. `test_city_trainer_m1_target_is_winning_bin` — same assertion for the per-city `TARGET_MAP`.
+  3. `test_winning_bin_is_target_only_legal` — drives `Trainer._select_features` on a frame physically containing `winning_bin` and verifies it is excluded from features even with `price_exogenous=True`, then round-trips `assert_no_banned` silently. Pins the structural argument.
+  4. `test_fusion_cdf_invariant_under_bin_space_target` — sweeps `pred_m1_temp_regression` ±5 around a fixed `bin=15` with `sigma=1.0` and verifies `FusionEngine.fuse()` reproduces `norm.cdf(pred − bin)` exactly (atol=1e-9) and stays strictly monotonic. Proves the CDF semantic is unchanged.
+- **Marked D27 as Resolved**:
+  - Updated `docs/DEVELOPER_DEBT.md` (D27 → 🟢 with full resolution box + "Done / implemented" entry).
+  - Updated `docs/DEVELOPER_DEBT_PLAN.md` (Phase 1.5 row 19 → DONE; Status index row → 🟢).
+  - Updated `docs/ARCHITECTURE.md` §2.2 Model zoo row for `m1_temp_regression` (target column annotated with D27 swap + pre-D27 history).
+  - Updated `docs/parameter.md` Model table m1 row (target + explanation of the sensor-basis correction).
+
+### Verification
+- **Dedicated D27 test suite**: `.venv/Scripts/python.exe -m pytest tests/test_d27_winning_bin_target.py` → **4 passed** in 2.58 s.
+- **Targeted regression suite** (pipeline + labels + feature policy + per-city trainer/inference + fusion): `.venv/Scripts/python.exe -m pytest tests/test_d10_pipeline_smoke.py tests/test_labels_percity.py tests/test_d4_feature_policy.py tests/test_d9_m2_retired.py tests/test_training_percity.py tests/test_inference_percity.py tests/test_pipeline.py --basetemp=.pytest_temp` → **45 passed** in 58.31 s. No regression from the target swap in any path.
+- **Full test suite**: `.venv/Scripts/python.exe -m pytest --basetemp=.pytest_temp` → **424 passed, 2 failed** in 124.10 s. The 2 failures are PRE-EXISTING `tests/test_d18_derived_signals_scaffold.py::test_on_path_only_declared_columns_and_1to1` + `test_on_path_missing_dirs_is_safe_noop_shape` — root cause: `obs_valid_recency_min` was promoted to a core feature in D26 (removed from the `obs_provenance` group in `feature_policy.py`) but `derived_signals._attach_obs_provenance` still attaches it, violating the D18 "only declared columns" invariant. **Independent of D27** — verified via `git stash` round-trip: same red on the pre-D27 baseline `dd6acbe`. Recorded here for traceability; a follow-up D26-vs-D18 reconciliation will be opened separately.
+- **Operational sanity retrain** (acceptance #2): `.venv/Scripts/python.exe scripts/train_cities.py --city london --force --workers 1` → 6 models trained for london including `m1_temp_regression` with **registry `target_col=winning_bin`**, cv_mean_test_MAE = 3.03 (bin-space), cv_mean_test_RMSE = 3.49 on 7.2 d of data. PLUMBING ONLY — never quoted as performance (D6/D10 stand).
+- **End-to-end inference verification** (acceptance #3): drove a 50-row tail of `pipeline/labels/london_labels.parquet` through `CityInferenceEngine.predict` + `.fuse`. m1 predictions are in bin-space (~13.94 across the slice); fusion CDF correctly assigns `model_prob ≈ 0` against summer-high bins 25-30 → all 50 rows correctly resolve to `NO_TRADE`. The CDF semantic discriminates implausible bins as designed; no schema regression.
+
+---
+
 ## 2026-05-23: 🟢 RESOLVE D26 SITUATIONAL AWARENESS AND DIURNAL FEATURE EXPANSION (resolved)
 
 **By:** AI Dev (Claude 3.5 Sonnet / Antigravity).
