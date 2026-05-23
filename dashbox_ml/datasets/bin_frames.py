@@ -19,6 +19,36 @@ always Celsius-scaled, but a 51-city audit (2026-05-23) revealed:
   routed to **D31** automatically), but is empty for the current
   dataset.
 
+Bin layout pattern (2026-05-24 domain insight)
+-----------------------------------------------
+The two unit cohorts use **different bin schemes**:
+
+* **US Fahrenheit cities — paired labelling, step-2 in labels.**
+  Per domain confirmation (rifo.piuter, 2026-05-24): each bin label
+  represents a *pair* of consecutive integer °F readings (e.g. bin
+  ``50`` ⇔ ``50–51°F``, bin ``52`` ⇔ ``52–53°F``, bin ``64`` ⇔
+  ``64–65°F``). Effective bin width ≈ 1 °F; bin labels typically step
+  by 2 and skip the odd integers. NYC's ``bin_tokens`` empirically
+  shows this with occasional sub-spec exceptions in the cold-extreme
+  low range (``[41..44, 46, 48, 50, …]``) and a few odd fillers in
+  the high range (``65, 79, 85``). The full per-market spec is
+  outside the scope of D30; for any forensics see D30.Step2 (D6-gated).
+* **Non-US Celsius cities — simple integer rounding, no windowing.**
+  Per the same 2026-05-24 confirmation: bin = nearest-integer °C
+  of the resolution-time station reading; *no* 2 °C-wide or pair
+  scheme. The ``+2-3 °C`` median residuals observed for helsinki /
+  jeddah / qingdao / amsterdam on the initial small-sample audit are
+  **forecast-vs-station noise + small-n bias**, NOT a layout signature.
+  That is why ``_MEDIAN_RESIDUAL_TOL`` was set to ``12.0 °C`` — wider
+  than any plausible rounding/noise margin, narrower than the C↔F gap.
+* **Operational consequence (unchanged from the prior note):** the
+  **OLS fit** ``a*bin + b`` learns the empirical mapping from
+  ``(actual_temp_c, winning_bin)`` pairs and absorbs whatever the
+  exact spec is per ``(city, market_type)``. ``predict_celsius`` is
+  therefore correct by construction regardless of the precise
+  Fahrenheit pair semantics; the classifier's tolerance only needs to
+  cover the small-n median offset.
+
 Pre-D27 m1 trained globally on Celsius (`label_actual_temp_c` =
 `resolved_actual_temp_c` from the resolutions table) but FusionEngine
 compared its Celsius prediction against the raw `bin` column in

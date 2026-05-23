@@ -207,6 +207,37 @@ The fitted `(a, b)` per `(city, market_type)` in
 architecture; today it serves as a diagnostic / regression-test
 anchor and as the D30.Step2 decision input.
 
+**Bin layout (2026-05-24 domain confirmation, rifo.piuter).** The
+two unit cohorts use **different schemes**:
+
+| Cohort | Bin meaning | Example |
+|---|---|---|
+| US Fahrenheit | bin label represents a *pair* of consecutive integer °F readings (effective width ≈ 1 °F; labels step by 2 and skip odd) | bin `50` ⇔ `50-51°F`; bin `52` ⇔ `52-53°F`; bin `64` ⇔ `64-65°F` |
+| Non-US Celsius | bin = nearest-integer rounding of the resolution-time station reading (NOT a window or pair) | bin `20` ⇔ station reads `~20°C` |
+
+This is the **authoritative spec** per the 2026-05-24 domain operator
+confirmation. Earlier draft documentation claimed a "2°F-wide /
+2°C-wide window with lower-edge labelling" — that was empirical
+over-fitting on small samples and has been corrected. Notes:
+
+* NYC's `bin_tokens` empirically shows the step-2 pattern with a few
+  cold-extreme exceptions in the low range (`[41..44, 46, 48, 50,
+  …]`) and occasional odd fillers in the high range (`65, 79, 85`).
+  The exact per-market spec for those exceptions is outside the
+  scope of D30; see D30.Step2 (D6-gated) for any forensics need.
+* For non-US Celsius cities the small-n median offsets of `+2-3 °C`
+  observed for helsinki / jeddah / qingdao / amsterdam are
+  **forecast-vs-station noise + sample bias**, not a layout signal —
+  which is why `_MEDIAN_RESIDUAL_TOL = 12.0 °C` was chosen (wider
+  than any plausible rounding/noise margin, narrower than the C↔F gap).
+
+The OLS fit `a*bin + b` in `config/bin_frames.json` learns the
+empirical relationship from `(actual_temp_c, winning_bin)` pairs and
+absorbs the exact spec per `(city, market_type)`. `predict_celsius()`
+is therefore correct by construction regardless of how Polymarket
+defines the Fahrenheit-pair boundaries; the classifier's median
+tolerance only needs to cover the small-n offset.
+
 ## 5. Virtual Shadow Trading Execution Framework (`execution/shadow_executor.py`)
 
 A risk-free, chronologically safe simulated trading framework designed to replay historical snapshots with full high-fidelity alignment:

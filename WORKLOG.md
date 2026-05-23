@@ -1,5 +1,70 @@
 # DashBox-ML Worklog
 
+## 2026-05-24: 📝 DOCUMENT D30 bin layout pattern (authoritative spec)
+
+**By:** AI Dev (Claude Opus 4.7 / Claude Code), recording the
+2026-05-24 domain confirmation from rifo.piuter@gmail.com.
+
+### Change
+
+Documentation-only. Records the **authoritative** bin layout spec
+for both unit cohorts so future readers do not have to re-derive
+it empirically.
+
+- **US Fahrenheit cities — paired step-2 labelling.** Per domain
+  operator: each bin label represents a *pair* of consecutive
+  integer °F readings (effective width ≈ 1 °F; labels step by 2 and
+  skip odd integers). Examples: bin `50` ⇔ `50-51°F`, bin `52` ⇔
+  `52-53°F`, bin `64` ⇔ `64-65°F`. NYC's `bin_tokens` empirically
+  shows this with a few cold-extreme exceptions in the low range
+  (`[41..44, 46, 48, 50, …]`) and occasional odd fillers in the
+  high range (`65, 79, 85`); those sub-specs are outside D30's
+  scope.
+- **Non-US Celsius cities — simple integer rounding, no windowing.**
+  Per the same domain confirmation: bin = nearest-integer °C of the
+  resolution-time station reading. There is *no* 2 °C-wide window
+  or pair scheme. The 2-3 °C median residuals observed on the
+  initial small-sample audit (helsinki, jeddah, qingdao, amsterdam)
+  are forecast-vs-station noise + small-n bias, not a layout
+  signature. This is exactly why `_MEDIAN_RESIDUAL_TOL` was set to
+  the conservative 12 °C in commit `fd7859c`.
+- **Earlier draft was wrong.** An earlier version of this entry
+  (committed only as text in the working tree, never pushed)
+  claimed a "2 °F / 2 °C-wide window with lower-edge labelling" for
+  both cohorts. That was empirical over-fitting on 5-8 resolution
+  pairs per city. The corrected spec above replaces it; no code
+  change was ever made on the basis of the wrong version.
+- **No code change required.** `predict_celsius()` uses the OLS-fitted
+  `(a, b)`, which learns the empirical mapping from
+  `(actual_temp_c, winning_bin)` pairs and absorbs whatever exact
+  spec the city uses. The classifier's median-residual test only
+  needs `_MEDIAN_RESIDUAL_TOL` to cover the small-n offset — already
+  the case at 12 °C.
+
+### Files modified
+
+- `dashbox_ml/datasets/bin_frames.py` — module docstring "Bin layout
+  pattern" subsection rewritten to the authoritative spec.
+- `docs/ARCHITECTURE.md` §4.1 — bin-layout table + the "earlier
+  draft was wrong" note added.
+- `WORKLOG.md` — this entry.
+
+### Verification
+
+- `pytest` full suite → 461/461 pass (no test changes, docs only).
+- The authoritative spec was supplied by the domain operator; I do
+  not have direct access to the Polymarket UI / public CLOB metadata
+  to independently verify, so I am documenting the user's domain
+  authority verbatim rather than asserting my own empirical model.
+
+### Debt / Status
+
+No status change. **D30** stays 🟡 (Step 2 still D6-gated). **D31**
+stays 🟢. This entry only documents the spec behind the residual
+offsets that the existing implementation already handles correctly.
+
+---
+
 ## 2026-05-24: 🟢 RESOLVE D31 — TOL recalibration after domain confirmation
 
 **By:** AI Dev (Claude Opus 4.7 / Claude Code), implementing the
