@@ -132,6 +132,20 @@ class FeatureFactory:
         df["spread"] = df["best_ask"] - df["best_bid"]
         df["spread_pct"] = df["spread"] / df["mid_price"]
 
+        # Orderbook-state flags. Replace the D25 hard filters (which dropped
+        # ~99% of YES ticks under the misdiagnosis that wide/zero spread =
+        # manipulation) with soft features the model can learn to discount.
+        # The 2026-05-24 audit on real raw data showed these patterns are
+        # structural illiquidity (Polymarket weather markets, 11 bins,
+        # mostly only floor/ceiling sentinel orders) and not bot/wash/spoof.
+        df["is_floor_bid"] = (df["best_bid"] <= 0.005).astype(int)
+        df["is_ceiling_ask"] = (df["best_ask"] >= 0.995).astype(int)
+        df["is_dead_quote"] = (
+            (df["best_bid"] <= 0.005) & (df["best_ask"] >= 0.995)
+        ).astype(int)
+        df["is_zero_spread"] = (df["spread"] == 0).astype(int)
+        df["is_wide_spread"] = (df["spread"] > 0.80).astype(int)
+
         # Depth features
         bid_depth = df["bid_depth"].fillna(0)
         ask_depth = df["ask_depth"].fillna(0)
@@ -147,7 +161,9 @@ class FeatureFactory:
             0.5,
         )
         bid_ask_ratio = np.where(ask_depth > 0, bid_depth / ask_depth, 1.0)
-        # D25: Cap depth imbalance ratio to max 10x (bounds: 0.1 to 10.0) to neutralize spoofing walls
+        # D25 (preserved): cap depth ratio to [0.1, 10.0]. Extreme imbalance
+        # is the one D25 claim the audit confirmed (~0.6% of ticks) — a
+        # narrow but real spoofing-wall signal worth neutralizing.
         df["bid_ask_ratio"] = np.clip(bid_ask_ratio, 0.1, 10.0)
 
         # All rolling features computed in a single groupby pass for efficiency

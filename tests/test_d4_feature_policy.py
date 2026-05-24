@@ -24,7 +24,11 @@ def test_trainer_reexports_are_the_policy_objects():
 
 
 def test_membership_unchanged_behaviour_preserving():
-    # exact sets the inline trainer code used pre-refactor
+    # exact sets the trainer code expects. The first block is the original
+    # pre-refactor membership; the second block (`is_*` flags) was added when
+    # the D25 hard spread filter was rolled back — those flags encode the
+    # contract's own orderbook state, so they belong in `contract_price` and
+    # remain firewalled away from outcome (price-exogenous) models.
     assert fp.LEAK_COLS == {"winning_bin", "actual_temp_c"}
     assert fp.PRICE_FEATURE_COLS == {
         "mid_price", "spread", "spread_pct", "depth_imbalance",
@@ -33,6 +37,9 @@ def test_membership_unchanged_behaviour_preserving():
         "market_implied_vol", "volume_proxy", "price_vs_fc", "price_vs_obs",
         "obs_vel_x_price_vel", "fc_disagreement_x_spread",
         "best_bid", "best_ask", "bid_depth", "ask_depth",
+        # D25-rollback orderbook-state flags
+        "is_floor_bid", "is_ceiling_ask", "is_dead_quote",
+        "is_zero_spread", "is_wide_spread",
     }
     assert fp.PRICE_EXOGENOUS_MODELS == {
         "m1_temp_regression", "m2_winning_bin",

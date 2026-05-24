@@ -80,6 +80,11 @@ FEATURE_GROUPS: Dict[str, Dict] = {
             "market_implied_vol", "volume_proxy", "price_vs_fc",
             "price_vs_obs", "obs_vel_x_price_vel", "fc_disagreement_x_spread",
             "best_bid", "best_ask", "bid_depth", "ask_depth",
+            # Orderbook-state flags (replaces D25 hard spread filter; see
+            # FeatureFactory._price_microstructure). Derived from bid/ask so
+            # they encode contract state → return_microstructure only.
+            "is_floor_bid", "is_ceiling_ask", "is_dead_quote",
+            "is_zero_spread", "is_wide_spread",
         },
     },
     # ── D18 derived-signal contract (gated; see module docstring) ──────

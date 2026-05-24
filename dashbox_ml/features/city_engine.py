@@ -163,8 +163,6 @@ class CityFeatureEngine:
               AND best_bid > 0.001
               AND best_ask > 0.001
               AND best_ask >= best_bid
-              AND (best_ask - best_bid) > 0.0
-              AND (best_ask - best_bid) <= 0.80
               AND timestamp >= ?
         ),
         ticks_with_bin AS (

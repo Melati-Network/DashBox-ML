@@ -80,10 +80,21 @@ class DuckDBIngestor:
                 PRIMARY KEY (city, timestamp, token_id)
             )
         """)
-        # D25: Create 1-hour resampled ticks view in DuckDB to aggregate raw ticks to 1-hour average mid-prices
+        # 1-hour resampled ticks view in DuckDB. Aggregates to one row per
+        # (hour, token, bin, side) with depth-weighted mid-price.
+        #
+        # Filter rationale: drop only structurally invalid quotes
+        # (null / floor=0.001 sentinel / crossed book). Wide-spread (> 0.80)
+        # and zero-spread quotes are KEPT — D25 had filtered them as
+        # "manipulation" but a 2026-05-24 audit of the same raw data found
+        # those patterns are structural illiquidity / consensus prints, not
+        # manipulation, and the strict filter dropped >99% of legitimate
+        # ticks. The model now consumes `is_dead_quote` / `is_zero_spread`
+        # / `is_wide_spread` flags emitted by FeatureFactory instead of
+        # losing the rows here.
         conn.execute("""
             CREATE OR REPLACE VIEW ticks_hourly_resampled AS
-            SELECT 
+            SELECT
                 city,
                 date_trunc('hour', timestamp) AS timestamp,
                 token_id,
@@ -95,11 +106,9 @@ class DuckDBIngestor:
                 avg(ask_depth) AS ask_depth,
                 avg((best_bid + best_ask) / 2.0) AS mid_price
             FROM ticks
-            WHERE best_bid > 0.001 
-              AND best_ask > 0.001 
+            WHERE best_bid > 0.001
+              AND best_ask > 0.001
               AND best_ask >= best_bid
-              AND (best_ask - best_bid) > 0.0
-              AND (best_ask - best_bid) <= 0.80
             GROUP BY city, date_trunc('hour', timestamp), token_id, bin, side
         """)
         # observations
