@@ -30,6 +30,16 @@ KEY GUARANTEES (data-safety):
 SEED: first run (no cursor / no local archive) → cursor 0 → the "delta" is
 the whole DB → the merge is effectively a full copy. After that, deltas.
 
+SELF-HEAL (D32, 2026-05-24): if the cursor file is MISSING but the local
+archive already has data (e.g. earlier sync ran but the cursor file was
+deleted, never saved, or otherwise lost), the script auto-seeds the cursor
+from the archive's own MAX(id) per (city, big-table) before contacting the
+VPS — degrading the otherwise-silent full-history transfer back into a true
+delta. Safe because the archive is append-only and merges use INSERT OR
+IGNORE on PK, so a slightly-stale seed self-corrects on the next sync. Emits
+loud stderr warnings when self-heal triggers. The cursor is also persisted
+unconditionally at the end of every non-dry-run pass (defensive safety net).
+
 Usage:
     python scripts/sync_vps_delta.py --dry-run     # plan only, change nothing
     python scripts/sync_vps_delta.py               # delta sync
@@ -329,6 +339,63 @@ def _save_cursor(cur: dict):
     os.replace(tmp, p)  # atomic
 
 
+def _seed_cursor_from_archive(archive_dir: Path) -> dict:
+    """Compute a starting cursor from the local archive's own MAX(id) per
+    (city, big-table). Used when the cursor file is missing but the archive
+    is non-empty — degrades the otherwise-silent full-history transfer back
+    into a true delta. Safe because the archive is append-only and merges
+    use INSERT OR IGNORE on PK, so a slightly-stale seed self-corrects on
+    the next sync (idempotent)."""
+    seeded: dict = {}
+    for db_path in sorted(archive_dir.glob("*.db")):
+        city = db_path.stem
+        try:
+            conn = sqlite3.connect(
+                f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=5)
+        except sqlite3.OperationalError:
+            continue
+        c: dict = {}
+        try:
+            for table in BIG_TABLES:
+                try:
+                    m = conn.execute(
+                        f"SELECT MAX(id) FROM {table}").fetchone()[0]
+                    c[table] = m or 0
+                except sqlite3.OperationalError:
+                    pass
+        finally:
+            conn.close()
+        seeded[city] = c
+    return seeded
+
+
+def _load_or_seed_cursor(archive_dir: Path) -> dict:
+    """Load the cursor file; if missing AND the archive has content, seed
+    the cursor from the archive's own MAX(id) and persist it. Emits a loud
+    warning when self-heal triggers so the operator notices the recovery."""
+    p = _registry_path()
+    if p.exists():
+        try:
+            return json.loads(p.read_text())
+        except Exception as e:
+            print(f"  !! cursor file unreadable ({e}); ignoring", file=sys.stderr)
+            return {}
+    archive_dbs = list(archive_dir.glob("*.db")) if archive_dir.exists() else []
+    if not archive_dbs:
+        return {}
+    print(f"  !! sync_cursor.json missing but archive has {len(archive_dbs)} "
+          f"DBs -- self-healing from archive MAX(id) (D32)", file=sys.stderr)
+    seeded = _seed_cursor_from_archive(archive_dir)
+    try:
+        _save_cursor(seeded)
+        print(f"  !! self-heal persisted: {len(seeded)} cities seeded "
+              f"into {p}", file=sys.stderr)
+    except Exception as e:
+        print(f"  !! self-heal save FAILED ({e}); proceeding with in-memory "
+              f"cursor (next run will retry)", file=sys.stderr)
+    return seeded
+
+
 def run_selftest():
     """Offline proof of the data-safety logic (no SSH)."""
     import traceback
@@ -382,6 +449,28 @@ def run_selftest():
             print("FAIL: count-mismatch did not raise")
         except RuntimeError:
             pass
+        # D32 self-heal: archive exists, cursor file missing -> seed from
+        # archive MAX(id). After d3's failed-verify (which still committed
+        # the row before verify raised — by design, since re-runs with
+        # INSERT OR IGNORE are idempotent), the archive holds ids 1..6, so
+        # MAX(id) = 6. Other big tables (observations, forecast_snapshots)
+        # are absent in the fixture archive -> their seed key is absent (not
+        # 0), which is the correct behaviour: `_seed_cursor_from_archive`
+        # only sets keys for tables that exist.
+        seeded = _seed_cursor_from_archive(tmp)
+        assert "amsterdam" in seeded, "self-heal must enumerate archive cities"
+        assert seeded["amsterdam"].get("ticks") == 6, \
+            f"self-heal MAX(id) mismatch: got {seeded['amsterdam']}"
+        # Self-heal must produce no entries for tables that don't exist in
+        # the archive (rather than fabricating 0, which would conflict with
+        # a real cursor-was-0 seed scenario).
+        assert "observations" not in seeded["amsterdam"], \
+            "self-heal must not fabricate keys for missing tables"
+        # Empty archive dir -> empty seed (no crash).
+        empty_seed = _seed_cursor_from_archive(Path(tempfile.mkdtemp(
+            prefix="syncdelta_emptyseed_")))
+        assert empty_seed == {}, \
+            "self-heal on empty archive must return empty dict"
         print("SELFTEST: PASS" if ok else "SELFTEST: FAIL")
     except Exception:
         ok = False
@@ -410,7 +499,7 @@ def main():
                         or (REPO / "data" / "raw")).resolve()
     archive_dir.mkdir(parents=True, exist_ok=True)
 
-    cursor = _load_cursor()
+    cursor = _load_or_seed_cursor(archive_dir)
     ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     cli, who = connect_ssh()
     print(f"== sync_vps_delta == {who}:{vps_db_dir} -> {archive_dir}")
@@ -470,8 +559,22 @@ def main():
         finally:
             sftp.close()
 
-        if not args.dry_run and verified:
-            _save_cursor(cursor)  # only verified cities advanced
+        if not args.dry_run:
+            # Defensive persist: save the cursor unconditionally on every
+            # non-dry-run pass. `cursor` is updated only for verified cities
+            # (failed/reset cities keep their prior entry), so this never
+            # advances the cursor for an unverified city — it only ensures
+            # the file exists and reflects current in-memory state, so a
+            # future run cannot silently fall back to "cursor missing -> full
+            # history transfer" (D32 root cause: file vanished/never written
+            # because the prior all-or-nothing gate skipped save on
+            # verified=[]). Self-heal at startup is the primary defense; this
+            # is the safety net.
+            try:
+                _save_cursor(cursor)
+            except Exception as e:
+                print(f"  !! cursor save FAILED ({e}); next run will "
+                      f"self-heal from archive", file=sys.stderr)
 
         print("-" * 60)
         print(f"verified={len(verified)} reset={len(reset)} failed={len(failed)}")

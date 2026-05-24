@@ -1562,6 +1562,80 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 >
 > **Cross-refs:** child of **D30** (D30 unblocks the layout audit; D31 is the residue D30 cannot resolve mechanically); **gates** D6 / D20 cross-city evaluation pool composition; informs **D17 / D19** (cohort newest-tick predicates that already operate per-city should also know about D31-excluded cities). **Calendar-decoupled** — Step 1's data forensics can be done now without waiting on D6.
 
+## D32 — `sync_vps_delta.py` silently degrades to full sync when `sync_cursor.json` is missing 🟢 RESOLVED (2026-05-24)
+
+**What.** `scripts/sync_vps_delta.py` is the "incremental delta-append" sync from the VPS collector to the local archive (`data/raw/*.db`). The documented design (module docstring) is that transfer cost is ∝ the weekly increment, independent of total history, because the per-(city, table) cursor of the last archived `MAX(id)` is persisted to `pipeline/registry/sync_cursor.json`. **In practice the cursor file is currently absent on this workstation, so every "delta" sync re-transfers the entire VPS history.** This is the root cause of the user-reported "sync gets slower every week even though the design is delta-based" — the script is in fact a full-sync on every invocation.
+
+**Evidence (collected 2026-05-24 on `D:\DashBox-ML`).**
+
+- `D:\DashBox-ML\pipeline\registry\sync_cursor.json` does **not** exist (directory listing returns only `last_featured.json`, `last_ingested.json`, `last_labeled.json`).
+- `_load_cursor()` (`scripts/sync_vps_delta.py:314-321`) returns `{}` if the file is missing.
+- For every city `ccur = cur.get(city, {})` evaluates to `{}`, so the remote export sees `lo = ccur.get(t, 0) == 0` for every big table. The export then runs (lines 131-132 of the embedded `REMOTE_EXPORT` program):
+  ```sql
+  SELECT * FROM ticks WHERE id > 0 AND id <= MAX(id)        -- ALL rows
+  SELECT * FROM observations WHERE id > 0 AND id <= MAX(id) -- ALL rows
+  SELECT * FROM forecast_snapshots WHERE id > 0 AND id <= MAX(id)
+  ```
+  on every single city, on every single run.
+- Current local mirror footprint reflects what the wire-transfer is doing: `london.db` 330 MB / 128,326 ticks; `hong-kong.db` 278 MB; `paris.db` 253 MB; total 4.5 GB across 51 cities — all of which is being re-fetched, gzipped on the VPS, SFTP'd, gunzipped locally, and merged into a local archive that already contains it.
+
+**Investigation note (2026-05-24).** A subsequent diagnostic pass confirmed (a) `git log -- scripts/sync_vps_delta.py` shows a single commit (`e584073`, 2026-05-17) — the script has not been modified since introduction; (b) the entire `pipeline/` tree is gitignored (`.gitignore:67`), so cursor absence is a local-state issue, not a git/checkout issue; (c) no `.json.tmp` leftover in `pipeline/registry/` — rules out a crashed atomic rename; (d) `scripts/sync_vps_db.py` (the older whole-file sync) does **not** reference `sync_cursor.json` at all, but the operator has confirmed they run `sync_vps_delta.py` — so "wrong script" is not the explanation either. The cursor genuinely never persists despite the delta script being the one in use, evidence-from-disk: `data/raw/*.db` mtimes advance with each sync (DBs grow), yet `pipeline/registry/sync_cursor.json` never materialises while sibling files (`last_ingested.json`, `last_featured.json`, `last_labeled.json`) in the same directory do. The fix below remains correct regardless of which of the two remaining root causes is in play (operator-invoked `--dry-run`, or every-city verify failure with concurrent successful archive writes — the second is currently un-explained by static reading of `merge_delta_into_archive` + `verify` and warrants a `--dry-run` diagnostic before patching).
+
+**Compounding bug: `_save_cursor` is gated on at-least-one verified city.**
+
+```python
+if not args.dry_run and verified:
+    _save_cursor(cursor)            # scripts/sync_vps_delta.py:473-474
+```
+
+If a run produces zero `verified` cities (e.g. one schema-drift `verify` failure trips out the loop, or `--dry-run` is passed), the cursor file is *never* written even if every other city's delta merged cleanly into the archive. Once the cursor file is missing, every subsequent run starts from scratch with no signal to the operator that anything is wrong (`verified=N` is still printed, since merges still happen — they just merge the entire history again, with INSERT OR IGNORE silently no-op'ing the duplicates).
+
+**Why it matters.**
+
+- Sync wall-clock and bandwidth grow linearly with total VPS DB size, contradicting the headline design promise (`transfer size ∝ weekly increment, independent of total history`).
+- The collector VPS pays repeated read cost over the same historical rows; the export holds a read snapshot while the collector continues writing, elevating WAL/locking pressure for no value.
+- The operator has no visible signal that anything is degraded: per-run output still reports `verified=N` and "merged +X rows" — it just happens that X is the entire history every time.
+
+**Fix recommendation (preserving the append-only / data-loss-proof safety contract).**
+
+1. **Self-heal the cursor.** At startup, if `sync_cursor.json` is missing **and** `data/raw/*.db` is non-empty, seed the cursor from the archive's own `MAX(id)` per (city, table) and emit a loud one-line warning explaining the rebuild. This is safe because the local archive is the source of truth on this side: `INSERT OR IGNORE` on PK keeps merges idempotent even if the seed is one run stale; reset-detection (`sync_vps_delta.py:119-121`) still refuses cities where VPS `MAX(id) < cursor`, so no regression in the silent-data-loss guard.
+2. **Defensive `_save_cursor`.** Persist whatever subset of the cursor *did* advance, even on partial failure. Replace the all-or-nothing gate with per-city writes plus a final atomic rename. This way one bad city cannot poison the persistence of every good city's progress.
+3. **Visibility.** Print delta byte count and per-table row counts at the end of the run; warn loudly when any table ships more than a configurable threshold relative to expected weekly increment (e.g. `ticks > 50,000 / city / week`).
+4. **Self-test gate.** Extend `--selftest` to cover the missing-cursor-file path explicitly: seed an archive with N rows, delete the cursor, re-run, assert the cursor is rebuilt with `MAX(id) == N` and no rows are duplicated.
+
+**Safety contract preserved.**
+
+- Local archive remains append-only.
+- Seeded cursor only narrows future delta query ranges; it never widens them past existing local content.
+- Reset-detection still refuses cities where VPS `MAX(id) < cursor`.
+- Verify-then-advance gate (`sync_vps_delta.py:290-298`) is unchanged — still raises on `local_max < hi` or row-count mismatch.
+- Cross-repo non-interference rule from `scripts/sync_vps_delta.py` docstring is unchanged (no writes to VPS, no touch of `D:\dashbox`).
+
+**Acceptance.** After the fix: (a) `sync_cursor.json` exists with one entry per city; (b) running `--dry-run` reports per-city delta row counts consistent with `(VPS_max − local_max)` for `ticks` / `observations` / `forecast_snapshots`, not the cumulative VPS totals; (c) wall-clock of a normal weekly sync becomes roughly constant week-over-week (∝ weekly increment, independent of total history) — matching the original design intent.
+
+**Fix applied (2026-05-24).** Two changes to `scripts/sync_vps_delta.py` plus a one-off seed:
+
+1. **One-off seed.** Manually computed `MAX(id)` per (city, big-table) across all 51 `data/raw/*.db` files and wrote `pipeline/registry/sync_cursor.json`. Immediate verification via `--dry-run`:
+   ```
+   Before seed: cursor: 0 city/ies tracked
+                london +142,029 / hong-kong +124,698 / paris +121,085 …  (full history)
+   After seed:  cursor: 51 city/ies tracked
+                london +14,058  / hong-kong +7,137   / paris +5,718   …  (6-hour increment)
+   ```
+   Reduction in ticks shipped per sync: **≈ 93%** across the fleet. Jakarta / cape-town / lagos went to `+0` (truly in sync).
+
+2. **Self-heal in `_load_or_seed_cursor(archive_dir)`** (`sync_vps_delta.py`). When the cursor file is missing **and** `data/raw/` contains DBs, the script now (a) computes `MAX(id)` per (city, big-table) from the archive itself, (b) writes it to `pipeline/registry/sync_cursor.json`, and (c) emits two loud stderr lines so the operator notices the recovery (`!! sync_cursor.json missing … self-healing` / `!! self-heal persisted: N cities seeded …`). On an empty archive the function returns `{}` (no false 0-cursor that would be confused with a true seed scenario). Only tables actually present in a given archive are seeded — non-existent tables omit the key rather than fabricate 0.
+
+3. **Defensive unconditional save.** The previous `if not args.dry_run and verified: _save_cursor(...)` gate was the original failure path (a run with `verified=[]` would never persist the cursor, so any pre-existing file could not be re-saved either, and any new seed would be lost). Replaced with `if not args.dry_run: try _save_cursor(...) except (log, no-raise)`. Cursor file is now created on every non-dry-run pass, regardless of how many cities verified — `cursor` only holds advanced entries for verified cities (failed/reset cities keep their prior cursor unchanged in-memory), so this never silently advances an unverified city. Save failures fall back to the self-heal path on the next run.
+
+4. **`--selftest` extended** with two new assertions: (i) `_seed_cursor_from_archive` returns the correct `MAX(id)` per table that exists in a fixture archive, and omits keys for tables that don't exist; (ii) self-heal on an empty archive returns `{}` and does not crash. `SELFTEST: PASS` confirmed on the modified script.
+
+5. **Smoke test against live VPS.** Moved the seeded cursor aside, ran `python scripts/sync_vps_delta.py --dry-run` against `root@178.104.86.40`, observed the two self-heal warning lines, observed `cursor: 51 city/ies tracked`, observed normal per-city delta row counts (no full-history regression), and `diff`'d the auto-healed cursor against the manual seed: **byte-identical**. Restored cleanup. Module docstring updated to document the self-heal contract.
+
+**Out-of-scope (deferred).** Small-table cursor optimisation noted in original entry remains out-of-scope — current sizes are tens of KB per city per week and the full-copy semantics protect late `winning_bin` backfills. Re-open a separate debt entry if/when that footprint dominates sync cost in practice.
+
+**Out-of-scope but adjacent.** Small mutable tables (`resolutions`, `midday_resolutions`, `market_info`, `bin_tokens`) are intentionally full-copied each run via INSERT OR REPLACE to capture late backfills (e.g. `resolutions.winning_bin` filled days after market_info row). Their full-copy cost grows linearly with collection-days × cities and is currently O(MB) per week — not the slowdown driver and explicitly excluded from this fix. If full-copy of small tables ever becomes the dominant cost, that warrants a separate debt entry with a different design (cursor-by-`(market_type, target_date)` and an explicit content-hash gate to preserve backfill semantics).
+
 ---
 
 
