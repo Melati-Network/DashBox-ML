@@ -1,5 +1,47 @@
 # DashBox-ML Worklog
 
+## 2026-05-24: 🔁 ROLLBACK D25 SPREAD FILTER (misdiagnosed manipulation, restoring 1,430× training data)
+
+**By:** AI Dev (Claude Opus 4.7 / Claude Code), in auditor role
+collaborating with rifo.piuter@gmail.com on the 2026-05-24 training
+failure investigation.
+
+### Change
+
+Training run `python scripts/train_cities.py --config config/config.yaml --force` failed with 1/13 cities succeeded (4 models). Root-cause traced to D25 (`60a1c47`, 2026-05-23) which added two SQL clauses dropping every YES tick with `spread == 0 OR spread > 0.80`. A line-by-line raw-data audit on the same databases D25 cited (shenzhen, tokyo, paris, jakarta, ...) found D25 had correctly measured the patterns but misdiagnosed the cause.
+
+Audit findings (vs D25 claims):
+
+- **Zero-spread (19.9%)** — D25 said "wash trading / bot matching". Reality: 66% of zero-spread are real mid-range consensus prints (0.30, 0.65, 0.95...); only ~15% have <1s inter-arrival that could look bot-like, the rest span minutes/hours.
+- **Wide-spread (74-77%)** — D25 said "manipulative illiquid boundaries". Reality: flat ~75-80% across every hour of day, ~71-76% at every bin distance from the eventual winner (even winning bin itself is 71% wide). Manipulation would be time-bursty and asymmetric — this is structural illiquidity of Polymarket weather markets (11 bins × low retail volume).
+- **Price jumps >0.40** — D25 said "intra-second volatility from cancels". Reality: avg 189 s inter-tick; 76% are transitions INTO dead-book sentinel state — a mid-price computation artifact, not real volatility.
+- **Depth imbalance >1000×** — D25 said "thousands per city". Reality: only ~0.6% of ticks. **This is the one D25 claim the audit confirmed**; the `bid_ask_ratio ∈ [0.1, 10.0]` cap is a valid mitigation and was preserved.
+
+Net effect of misdiagnosed filter on current 9-day collection across 13 training cities:
+
+|                                  | total trainable YES ticks |
+|---------------------------------|--------------------------:|
+| status quo (post-D25)            |       154 |
+| post-rollback                    | 220,197 (1,430×) |
+
+- `dashbox_ml/features/city_engine.py:166-167` — remove two D25 spread clauses from aligned-query WHERE.
+- `dashbox_ml/ingestion/duckdb_adapter.py:101-102` — same rollback in `ticks_hourly_resampled` view; comment documents the audit.
+- `dashbox_ml/features/factory.py` — `_price_microstructure` now emits `is_floor_bid`, `is_ceiling_ask`, `is_dead_quote`, `is_zero_spread`, `is_wide_spread` so return-microstructure models can discount sentinel rows via features instead of losing rows. `bid_ask_ratio` cap unchanged.
+- `dashbox_ml/training/feature_policy.py` — new flags added to `contract_price` group → firewalled away from outcome (price-exogenous) models, same as `spread` / `mid_price` / etc.
+- `tests/test_d25_manipulation_mitigation.py` — rewrite: depth-cap tests preserved; new tests cover (a) the four canonical tick shapes correctly fire each flag, (b) the rollback — wide/zero-spread ticks now survive the view, (c) **data-conservation guard: ≥80% YES-tick survival on audit-shape synthetic distribution** so a future strict-filter re-introduction fails CI instead of silently killing training.
+- `tests/test_d4_feature_policy.py` — extend `PRICE_FEATURE_COLS` membership assertion with the five new flags.
+
+### Verification
+
+- `pytest tests/test_d25_manipulation_mitigation.py` — **9/9 passed**.
+- `pytest tests/test_d4_feature_policy.py tests/test_d18_derived_signals_scaffold.py tests/test_d10_pipeline_smoke.py` — **22/22 passed** (firewall + pipeline smoke).
+- Full suite: 464 passed, 3 pre-existing D30 failures unrelated, 1 skipped.
+- End-to-end: rebuild features (560,498 rows written across 51 cities, was 154) → rebuild labels → `python scripts/train_cities.py --config config/config.yaml --force` → **51/51 cities succeeded, 305 models trained** (was 1/13, 4 models). Note: data span is 8.8 days < 14 days needed for walk-forward CV, so all cities still fall back to single time-split — orthogonal to this patch; will resolve once the collector accumulates ≥14 days.
+
+Commit: `87ff8fd`.
+
+---
+
 ## 2026-05-24: 📝 DOCUMENT D30 bin layout pattern (authoritative spec)
 
 **By:** AI Dev (Claude Opus 4.7 / Claude Code), recording the

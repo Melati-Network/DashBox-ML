@@ -165,19 +165,34 @@ Pre-D6 data is insufficient to separate these two hypotheses. This statistical s
 
 ---
 
-### 3.5 Polymarket Market Manipulation & Spoofing Anomalies (D25 Audit)
+### 3.5 Polymarket Microstructure Anomalies (D25 — original audit + 2026-05-24 amendment)
 
-During a line-by-line raw database audit on **2026-05-23** across all active city databases (including `london.db`, `nyc.db`, `tokyo.db`, `jakarta.db`, `singapore.db`), we uncovered highly abnormal microstructure patterns that deviate from natural price discovery:
+During a line-by-line raw database audit on **2026-05-23** across all active city databases (including `london.db`, `nyc.db`, `tokyo.db`, `jakarta.db`, `singapore.db`), we measured four microstructure patterns and initially classified all four as manipulation:
 
-1. **Locked Books & Spread-0 Ticks (~19.9% of quotes)**: A significant portion of ticks recorded an exact spread of $0.00$. In active CLOB markets, locked books are highly anomalous, indicating high-frequency circular bot wash trading designed to farm liquidity incentives or airdrops.
-2. **Extreme Bid/Ask Spreads (> $0.80) (~74% to 77% of quotes)**: Massive spreads artificially push bid/ask boundaries to extremes, rendering simple mid-price calculations highly volatile and unrepresentative of fundamental value.
-3. **Depth Imbalance Spoofing (> 1000x ratio)**: Thousands of instances were found where massive orderbook depth was suddenly placed on one side to manipulate the apparent mid-price, only to be instantly canceled.
+1. **Locked Books & Spread-0 Ticks (~19.9% of quotes).**
+2. **Extreme Bid/Ask Spreads (> $0.80) (~74% to 77% of quotes).**
+3. **Extreme Price Jumps (> $0.40).**
+4. **Depth Imbalance Spoofing (> 1000× ratio).**
 
-**Mitigation Enforced**:
-These anomalies directly corrupt GBDT models by fitting on synthetic bot noise instead of physical weather probabilities. To neutralize this, we implemented strict **D25 filters** in the core data pipeline:
-- **Spread Filtering**: Restricting ticks inside `CityFeatureEngine` to `0.0 < (best_ask - best_bid) <= 0.80` during alignment.
-- **Depth Capping**: Restricting the `bid_ask_ratio` inside `FeatureFactory` to `[0.1, 10.0]` to cap temporary spoofing walls.
-- **Hourly Resampling**: Offloading raw tick noise using the `ticks_hourly_resampled` view in DuckDB.
+**Initial mitigation (2026-05-23, `60a1c47`):** strict spread filtering inside `CityFeatureEngine` to `0.0 < (best_ask - best_bid) <= 0.80`, `bid_ask_ratio` clamped to `[0.1, 10.0]` in `FeatureFactory`, and a `ticks_hourly_resampled` view in DuckDB.
+
+#### 2026-05-24 amendment — three of four claims were misdiagnosed
+
+A training-failure investigation on 2026-05-24 (`train_cities.py` → 1/13 cities succeeded) triggered a re-audit of the same raw data. Time-pattern + spatial-pattern + price-fingerprint tests showed the manipulation interpretation was wrong for the first three patterns; they are structural illiquidity signatures of Polymarket weather markets (11 bins × low retail volume → mostly only floor/ceiling sentinel orders persist in the book):
+
+- **Zero-spread (claim 1):** 66% of zero-spread ticks are real mid-range consensus prints (0.30, 0.65, 0.95...); only ~15% have <1s inter-arrival that would look bot-like. Wash trading would be >80% sub-second.
+- **Wide-spread (claim 2):** flat ~75–80% across every hour of day, ~71–76% at every bin distance from the eventual winner — even the winning bin is 71% wide. Manipulation would be time-bursty and asymmetric.
+- **Price jumps (claim 3):** avg 189 s inter-tick (not "<1s"); 76% are transitions INTO dead-book sentinel state — a mid-price computation artifact when one side has only floor/ceiling orders.
+- **Depth imbalance (claim 4):** confirmed. Only ~0.6% of ticks (not "thousands per city") but the `bid_ask_ratio ∈ [0.1, 10.0]` cap is still the correct mitigation.
+
+The strict spread filter dropped 99.7% of YES ticks (154 trainable rows across 13 cities → all below the 50-row trainer threshold → training collapsed). Rolling it back restored **1,430× more data** (220,197 rows; 51/51 cities trained, 305 models).
+
+**Current mitigation (2026-05-24, `87ff8fd`):**
+- **Spread filtering: REMOVED.** The two clauses `(best_ask - best_bid) > 0` and `(best_ask - best_bid) <= 0.80` are dropped from `CityFeatureEngine` and `ticks_hourly_resampled`. Models now consume the orderbook-state flags listed below instead of losing rows.
+- **Depth capping: RETAINED.** `bid_ask_ratio ∈ [0.1, 10.0]` in `FeatureFactory` is the one mitigation the re-audit confirmed.
+- **Hourly resampling: RETAINED** with relaxed filter (the view still aggregates raw ticks to one row per `(hour, token, bin, side)` with depth-weighted mid-price).
+- **Orderbook-state flags: ADDED.** `FeatureFactory._price_microstructure` emits `is_floor_bid`, `is_ceiling_ask`, `is_dead_quote`, `is_zero_spread`, `is_wide_spread`. Registered in `feature_policy.py` `contract_price` group → firewalled away from outcome (price-exogenous) models; consumed only by return-microstructure models (m3, m4, m5, m8) that can legitimately use contract state.
+- **Data-conservation tripwire: ADDED.** `tests/test_d25_manipulation_mitigation.py::TestD25DataConservation` asserts ≥80% YES-tick survival on an audit-shape synthetic distribution. A future strict-filter re-introduction would fail CI instead of silently killing training.
 
 ---
 

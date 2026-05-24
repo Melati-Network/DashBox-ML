@@ -55,7 +55,7 @@ Derived, read-only side datasets (memory-bounded, incremental):
   `maker_fill_band()` (D11.5, explicit optimistic/pessimistic
   assumption) → `data/orderbook_features/*.parquet`. Raw
   `bids_json`/`asks_json` never leave the extractor.
-- **Market Manipulation Defense (D25)** — Enforces strict spread filtering ($0.0 < \text{spread} \le 0.80$) in `CityFeatureEngine` alignment query and depth imbalance capping (`bid_ask_ratio` capped to `[0.1, 10.0]`) in `FeatureFactory` to defend machine learning features against high-frequency circular wash-trading (locked books) and spoofing walls. Ingestion also exposes the `ticks_hourly_resampled` view in DuckDB.
+- **Orderbook-state mitigation (D25, amended 2026-05-24)** — `FeatureFactory` clamps `bid_ask_ratio` to `[0.1, 10.0]` (depth-spoofing defense; the one D25 claim the 2026-05-24 re-audit confirmed). `FeatureFactory._price_microstructure` emits orderbook-state flags `is_floor_bid` / `is_ceiling_ask` / `is_dead_quote` / `is_zero_spread` / `is_wide_spread` (firewalled to return-microstructure models via `feature_policy.py`) so models can learn to discount sentinel-quote rows instead of losing them. Ingestion exposes the `ticks_hourly_resampled` view in DuckDB. The original D25 spread filter (`0.0 < spread ≤ 0.80`) was **rolled back** on 2026-05-24 — see D25 entry in `DEVELOPER_DEBT.md` for the audit narrative.
 
 ## 2. Feature & model inventory (Control Center)
 

@@ -1286,25 +1286,43 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 > - Add a unit test to verify that resolutions merge correctly with case-insensitive handling and that target labels (`label_actual_temp_c` and `label_is_winning`) are non-null for valid resolution rows.
 > - Verify that `train_cities.py` successfully trains `m1_temp_regression` (regression) with non-zero valid rows.
 
-## D25 — Polymarket Market Manipulation and Anomaly Mitigation 🟢 (resolved 2026-05-23)
+## D25 — Polymarket Market Manipulation and Anomaly Mitigation 🟡 (amended 2026-05-24)
 
-> **Context:** Surfaced during the 2026-05-23 line-by-line raw database audit on key active databases (london.db, nyc.db, tokyo.db, jakarta.db, singapore.db).
+> **Status:** Hard spread filter **rolled back** on 2026-05-24 after a follow-up audit found D25's manipulation diagnosis was wrong; depth-imbalance cap retained. The original 2026-05-23 context and acceptance are preserved verbatim below for traceability — read the **2026-05-24 amendment** at the end of this section for the current contract.
+
+> **Context (2026-05-23):** Surfaced during the 2026-05-23 line-by-line raw database audit on key active databases (london.db, nyc.db, tokyo.db, jakarta.db, singapore.db).
 >
-> **Evidence:** In all analyzed raw databases, we discovered highly abnormal market structures:
+> **Evidence (2026-05-23):** In all analyzed raw databases, we discovered highly abnormal market structures:
 > - **Locked Books (Spread = 0):** Comprised exactly ~19.9% of all orderbook ticks. A zero spread in a CLOB is anomalous and suggests high-frequency bot matching / circular wash-trading for airdrop/incentive farming.
 > - **Extreme Spreads (> $0.80):** Represented ~74% to 77% of all recorded ticks. This shows massive illiquidity and bid/ask boundaries artificially inflated to ward off organic traders.
 > - **Extreme Price Jumps (> $0.40):** Occurred thousands of times per city, representing massive volatility spikes where mid-prices swing wildly within one second due to instant order cancelations.
 > - **Extreme Orderbook Depth Imbalances (> 1000x):** Occurred thousands of times per city, representing heavy spoofing walls to manipulate the mid-price.
 >
-> **Impact:** 
+> **Impact (claimed 2026-05-23):**
 > - Directly corrupts machine learning training features (`price_ma`, `price_std`, `price_velocity`) by fitting on bot-driven manipulative noise rather than fundamental physical/macro probabilities.
 > - Causes severe overfitting pre-D6 and risks executing real trades on corrupted "phantom edges" post-D6.
 >
-> **Acceptance D25:**
+> **Acceptance D25 (2026-05-23, as shipped — now partially superseded):**
 > - Implement a `resample_ticks` view or function in DuckDB/Pandas to aggregate raw ticks to 1-hour average mid-prices, washing out high-frequency noise and spoofing.
 > - Filter out ticks with `spread == 0` or `spread > 0.80` during the alignment phase to prevent extreme bid/ask spreads from corrupting price-exogenous outcome models.
 > - Cap depth imbalance metrics (e.g. max 10x ratio) to neutralize the impact of temporary spoofing walls.
 > - Add unit tests verifying that these filters and resamplings correctly clean and stabilize feature columns against synthetic spoofing and wash trading ticks.
+
+> **2026-05-24 amendment (commit `87ff8fd`):** A follow-up audit on the same raw databases triggered by a training failure (`train_cities.py` → 1/13 cities succeeded, 4 models) found that **three of D25's four "manipulation" claims were structural-illiquidity signatures, not manipulation**:
+>
+> - **Zero-spread (19.9%)**: 66% are real mid-range consensus prints (0.30, 0.65, 0.95...); only ~15% have <1s inter-arrival that could look bot-like, the rest span minutes/hours. Wash trading would be >80% sub-second.
+> - **Wide-spread (74-77%)**: flat ~75-80% across every hour of day, ~71-76% at every bin distance from the eventual winner (even the winning bin is 71% wide). Manipulation would be time-bursty and asymmetric. This is the structural state of Polymarket weather markets (11 bins × low retail volume → mostly only floor/ceiling sentinel orders).
+> - **Price jumps >0.40**: avg 189 s inter-tick (not "<1s"); 76% are transitions INTO dead-book sentinel state — a mid-price computation artifact when one side has only floor/ceiling, not real volatility.
+> - **Depth imbalance >1000×**: only ~0.6% of ticks (not "thousands per city"). **This is the one D25 claim the audit confirmed** — the `bid_ask_ratio ∈ [0.1, 10.0]` cap is a valid mitigation and was preserved.
+>
+> Net pipeline effect of the misdiagnosed filter, measured on 9-day collection across 13 training cities: total trainable YES ticks **154** (status quo) → **220,197** (post-rollback, **1,430×**). Every city was below the 50-row trainer threshold; training collapsed silently.
+>
+> **Current contract (2026-05-24):**
+> - DROPPED: the two SQL clauses `(best_ask - best_bid) > 0.0` and `(best_ask - best_bid) <= 0.80` from `dashbox_ml/features/city_engine.py:_query_aligned` and `dashbox_ml/ingestion/duckdb_adapter.py:_ensure_schema` (the `ticks_hourly_resampled` view).
+> - ADDED: `FeatureFactory._price_microstructure` emits `is_floor_bid`, `is_ceiling_ask`, `is_dead_quote`, `is_zero_spread`, `is_wide_spread`. Registered in `feature_policy.py` `contract_price` group → firewalled away from outcome (price-exogenous) models, same as `spread`/`mid_price`. Return-microstructure models (m3, m4, m5, m8) consume them so they can discount sentinel rows via features instead of losing the rows.
+> - RETAINED: `bid_ask_ratio` clamp to `[0.1, 10.0]` in `FeatureFactory` (the one valid D25 mitigation).
+> - RETAINED: `ticks_hourly_resampled` view (1-hour aggregation is still useful for downstream consumers; its filter is now the same minimal "non-null, non-crossed, non-floor-exactly-0.001" gate).
+> - ADDED: `tests/test_d25_manipulation_mitigation.py::TestD25DataConservation::test_at_least_80_percent_yes_ticks_survive_engine_filter` — guards against re-introduction of a strict YES-tick filter that would silently kill training again.
 
 ## D26 — Situational Awareness and Diurnal Feature Expansion 🟢 (resolved 2026-05-23)
 
@@ -1553,7 +1571,7 @@ below so phase scheduling lives in `DEVELOPER_DEBT_PLAN.md` Phase 1.5.
 - ✅ **D27** Sensor-to-Settlement Calibration resolved by shifting the `m1_temp_regression` target from `label_actual_temp_c` (Open-Meteo) to `winning_bin` (Polymarket's airport-station settlement) in both `multi_trainer.py` and `city_trainer.py`; FusionEngine CDF is invariant (already in bin-space); sanity retrain on london converged (m1 `target_col=winning_bin`, test_MAE=3.03 bin, PLUMBING ONLY); 4/4 dedicated D27 tests + 45/45 regression suite green.
 - ✅ **D26** Situational Awareness and Diurnal Feature Expansion resolved by implementing standard vectorized calculations for Solar Elevation Angle, Magnus-Tetens Dew Point Depression, Implied Market Entropy, Observation Valid Recency, Climatology Z-Score lookup, Barometric Pressure Tendency (3h/6h), Forecast Revision Momentum (12h), and degree-hours Heat Accumulation, with comprehensive tests verified green.
 - ✅ **D24** Case Mismatch in CityLabelGenerator resolved by normalizing resolutions `market_type` strings to lowercase prior to merging inside `CityLabelGenerator._merge_resolutions`, verified via dedicated case-insensitivity unit test assertions in `tests/test_labels_percity.py` preventing silent outcome training failures.
-- ✅ **D25** Polymarket Market Manipulation and Anomaly Mitigation resolved by implementing a standard 1-hour resampled ticks view `ticks_hourly_resampled` in DuckDB, applying strict spread filters (`spread > 0` and `spread <= 0.80`) in the core `CityFeatureEngine` aligned query, capping depth imbalance ratio (`bid_ask_ratio`) to `[0.1, 10.0]` in `FeatureFactory`, and adding robust integration tests.
+- 🟡 **D25** Polymarket Market Manipulation and Anomaly Mitigation — initially shipped 2026-05-23 (`60a1c47`) with a 1-hour resampled ticks view, strict spread filters (`spread > 0` and `spread <= 0.80`) in `CityFeatureEngine`, and `bid_ask_ratio` clamp to `[0.1, 10.0]`. **Amended 2026-05-24** (`87ff8fd`) after a follow-up audit found the spread filter had misdiagnosed structural Polymarket weather-market illiquidity as manipulation and was dropping 99.7% of YES ticks. Spread filter rolled back; orderbook-state flags (`is_dead_quote`/`is_zero_spread`/`is_wide_spread`/...) added so models can discount sentinel rows via features; `bid_ask_ratio` clamp retained (the one D25 claim the audit confirmed). See D25 entry above for the full audit narrative.
 - ✅ **D21** Registry empty-path / directory bypass in `model_guard.py` fixed by using `is_file()` and explicit empty guards, with unit tests.
 - ✅ **D22** Unit mix in EEE `net_edge` calculation corrected by subtracting absolute spread `(ba - bb)` rather than `spread_pct`, with unit tests.
 - ✅ **D23** Midnight UTC timezone shift in Time Guard resolved by performing timezone-aware calculations of `hours_to_resolve` / `days_to_resolve` based on target city's timezone configuration, with robust timezone-stripping defensive parsing, verified green across test suite.
