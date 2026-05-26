@@ -1782,6 +1782,70 @@ Regression sweep: the existing `test_d15_clean_markets.py::test_both_sides_and_d
 
 **Cross-repo dependency.** This fix assumes `ticks.source` has been populated by either (a) the post-C42 collector (every new row tagged on write) or (b) `scripts/c42_backfill_source.py` (legacy rows). For DBs that have neither, the structural fallback still drops the dominant contamination but emits a per-city WARN log.
 
+
+## D34 — D30 bin-frame classifier misreads US cities as `clean_celsius` after upstream C31 unit-alignment 🟢 RESOLVED (2026-05-26)
+
+**Cross-reference.** Upstream root cause is **C31** in `D:\dashbox\DEVELOPER_DEBT.md` (2026-05-24): for the 11 US Polymarket cities, `_save_resolution`, `_bg_poll`, and `db_repair.py` now write `actual_temp_c` in **Fahrenheit** instead of Celsius so the column unit matches `winning_bin` (which Polymarket already serves in °F for US markets). The column name is now a historical misnomer but the data is internally consistent: bin in °F, actual in °F.
+
+**What.** The D30 bin-frame classifier (`dashbox_ml/datasets/bin_frames.py`) was written under the pre-C31 contract: "`actual_temp_c` is always Celsius regardless of city; `winning_bin` may be Celsius (non-US) or Fahrenheit (US)." Under that contract the classifier worked: for US cities the Fahrenheit-hypothesis residual (`actual_C - (bin_F − 32)/1.8`) collapsed to ~0, flagging the city `clean_fahrenheit`; for non-US the Celsius-hypothesis residual collapsed to ~0, flagging `clean_celsius`.
+
+Post-C31, `actual_temp_c` for the 11 US cities is in Fahrenheit. Both `actual_temp_c` and `winning_bin` are in the same Fahrenheit unit, so the Celsius hypothesis (`actual − bin`) gives ~0 residual instead of the Fahrenheit hypothesis. The classifier therefore mislabels all 11 US cities as `clean_celsius`. Concrete numbers from the local archive (2026-05-26):
+
+```
+city     winning_bin range    actual_temp_c range   median_resid_C   median_resid_F
+nyc      50-95 (°F)           51-95 (°F)            +1.00             +47.31
+miami    72-92 (°F)           73-91 (°F)            -0.20             +56.69
+chicago  56-78 (°F)           57-86 (°F)            +1.20             +50.49
+```
+
+Pre-C31 the same nyc row would have shown `actual_temp_c ≈ 19.4 °C`, giving `median_resid_C ≈ -47 °C` (fails Celsius) and `median_resid_F ≈ +1 °C` (passes Fahrenheit) — the design intent.
+
+**Test fallout.** `tests/test_d30_bin_frames.py::test_real_fahrenheit_cities_classified_clean_fahrenheit[nyc | miami | chicago]` failed against the post-C31 data. Verified via `git stash` reproduction during the D33 commit that these 3 failures pre-date the D33 changes and are independent of C42/D33.
+
+**Why this slipped past CI.** The C31 fix shipped on 2026-05-24. The test data for the d30 sanity tests reads `data/raw/*.db` (synced from VPS). Until the next post-C31 `sync_vps_delta` brought updated US-city resolutions, the test was passing on pre-C31 (Celsius) data. Once new resolutions came in with Fahrenheit `actual_temp_c`, the test silently flipped from PASS to FAIL — and was buried under the noise of other test investigations until 2026-05-26.
+
+**Fix applied (2026-05-26).** Single-point F→C conversion at `fit_city_frames` entry, gated on an explicit hardcoded city list. Implementation:
+
+1. **`dashbox_ml/datasets/bin_frames.py`** — added module-level constant:
+   ```python
+   _FAHRENHEIT_CITIES = frozenset({
+       "atlanta", "austin", "chicago", "dallas", "denver",
+       "houston", "los-angeles", "miami", "nyc",
+       "san-francisco", "seattle",
+   })
+   ```
+   This is the canonical list of the 11 US Polymarket weather markets (also documented in the module docstring's 51-city audit summary). Hardcoded rather than magnitude-detected because the `median(bin) > 45` heuristic false-positives on Lucknow (hot Celsius city, bin range 41-43 °C, `actual_temp_c` range 36.8-43 °C).
+
+2. **`fit_city_frames(resolutions, city)`** — applies F→C conversion at entry:
+   ```python
+   if city in _FAHRENHEIT_CITIES:
+       df["actual_temp_c"] = (df["actual_temp_c"] - 32.0) / 1.8
+   ```
+   No-op for non-US cities. The pre-C31 contract is now restored from the classifier's perspective: `actual_temp_c` is Celsius, `winning_bin` is city-native units, and the Fahrenheit-hypothesis residual correctly catches US cities.
+
+**Why this is the right fix and not a workaround.** Three alternatives were considered:
+
+- **(a) Bin-magnitude auto-detect** (`median(bin) > 45 → Fahrenheit`): rejected because Lucknow (Celsius city with summer HIGH bins 41-43) would false-positive. A safer cutoff (e.g., > 50) would false-negative on NYC's mid-winter LOW bins (which can dip into the 20s °F = below cutoff).
+- **(b) Revert C31 in the collector**: would have to re-introduce the original problem C31 fixed (unit-inconsistent `actual_temp_c` column). C31's solution is correct — the misnomer is the only cost, and a config-side mapping is the right way to absorb it.
+- **(c) Add an `actual_temp_unit` column** to the resolutions schema: a clean long-term solution but requires a coordinated schema migration across dashbox + dashbox-ml + DuckDB + all consumers. Disproportionate for a 11-city special case.
+
+**Tests.** Existing test_d30_bin_frames coverage (35 cases) already enforces the correct behaviour:
+- `test_real_celsius_cities_classified_clean_celsius[london|paris|tokyo|singapore|seoul|mexico-city]` — 6 non-US cities; verified F→C conversion does NOT touch them.
+- `test_real_fahrenheit_cities_classified_clean_fahrenheit[nyc|miami|chicago]` — 3 US cities; now pass after the conversion restores the pre-C31 classifier contract.
+- `test_bin_frames_json_has_all_11_us_fahrenheit_cities` — pre-existing structural test that the JSON output names all 11 cities; un-affected.
+
+Regression sweep: 484/484 ML tests pass (was 449/449 with 3 known D30 failures plus the d15 dead-quote fix from D33).
+
+**Safety contract.**
+- The conversion is applied at exactly one entry point (`fit_city_frames`); there is no double-conversion risk.
+- The list of 11 cities is stable per Polymarket's documented market design. Any new US city Polymarket adds requires (a) appending to `_FAHRENHEIT_CITIES`, (b) re-running the test_d30 sanity check on real data, and (c) regenerating `config/bin_frames.json` via `scripts/build_bin_frames.py`.
+- Non-US cities are explicitly bypassed — Lucknow, Jeddah, Singapore, and any other hot Celsius market is unaffected.
+- Pre-C31 data (legacy rows with `actual_temp_c` already in Celsius) would be DOUBLE-CONVERTED by this fix. Mitigation: the upstream C31 (`dashbox/db_repair.py`) was applied to all historical rows at the time of the C31 deploy; any sync_vps_delta after 2026-05-24 brings consistent post-C31 data. If a partial mix is detected (e.g. `actual_temp_c` values < 40 for a US city), the F-converted values would land below freezing and surface as anomalous residuals in the bin-frames JSON regeneration — an operator-visible signal to investigate.
+
+**Operator action.** None — fix is in code and tested. If `config/bin_frames.json` needs to be regenerated after this fix, run `python scripts/build_bin_frames.py` (no parameters); the existing test `test_bin_frames_json_and_d31_yaml_in_sync` enforces consistency between the JSON output and the YAML config.
+
+**Out-of-scope (deferred).** Adding an `actual_temp_unit TEXT` column to the resolutions schema in both `dashbox` and `dashbox-ml` to make the post-C31 storage convention explicit instead of inferred from a city list. Worth doing if/when Polymarket adds non-US Fahrenheit cities or non-Celsius non-Fahrenheit cities (Kelvin? unlikely but possible) — until then the 11-city hardcoded list is sufficient and the cost of a schema migration outweighs the cost of a one-line list maintenance.
+
 ---
 
 

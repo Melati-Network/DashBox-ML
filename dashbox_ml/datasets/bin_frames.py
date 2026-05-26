@@ -122,6 +122,27 @@ _MEDIAN_RESIDUAL_TOL = 12.0     # °C; see 2026-05-24 calibration comment above
 _CLEAN_FAHRENHEIT_SLOPE = 1.0 / 1.8     # 0.5555...
 _CLEAN_FAHRENHEIT_INTERCEPT = -32.0 / 1.8   # -17.777...
 
+# D34 (2026-05-26): the 11 US cities Polymarket runs in Fahrenheit. The
+# upstream collector (C31, dashbox 2026-05-24) now stores BOTH `winning_bin`
+# AND `actual_temp_c` in Fahrenheit for these cities — the `_c` column
+# suffix is a historical misnomer post-C31. The classifier was originally
+# designed for the pre-C31 contract (`actual_temp_c` always Celsius), so
+# `fit_city_frames` un-does the Fahrenheit storage by converting F → C
+# at entry. The non-US cities (40 in the current corpus) are unaffected:
+# their `actual_temp_c` was, is, and remains Celsius.
+#
+# This list is hard-coded rather than auto-detected because magnitude
+# heuristics ("if median bin > 45 it's Fahrenheit") false-positive on hot
+# Celsius cities — Lucknow (`HIGH` bin 41-43, actual 36.8-43 °C) being the
+# motivating case. The Polymarket-uses-Fahrenheit-for-US-cities convention
+# is stable and well-documented; any new US city Polymarket adds should be
+# appended here and verified via the test_d30 fixtures.
+_FAHRENHEIT_CITIES = frozenset({
+    "atlanta", "austin", "chicago", "dallas", "denver",
+    "houston", "los-angeles", "miami", "nyc",
+    "san-francisco", "seattle",
+})
+
 
 @dataclass(frozen=True)
 class BinFrame:
@@ -316,6 +337,16 @@ def fit_city_frames(resolutions: pd.DataFrame, city: str) -> CityBinFrames:
             f"{sorted(missing)}")
     df = resolutions[list(needed)].copy()
     df["market_type"] = df["market_type"].astype(str).str.upper()
+
+    # D34 (2026-05-26): C31 (dashbox, 2026-05-24) made US-city collectors
+    # write `actual_temp_c` in Fahrenheit to match the Fahrenheit `winning_bin`
+    # units that Polymarket uses for those markets. The classifier below was
+    # designed under the pre-C31 contract where `actual_temp_c` was always
+    # Celsius (regardless of bin unit). Restore that contract here by
+    # converting F → C for the known US cities. No-op for non-US cities.
+    if city in _FAHRENHEIT_CITIES:
+        df["actual_temp_c"] = (df["actual_temp_c"] - 32.0) / 1.8
+
     frames: Dict[str, BinFrame] = {}
     for mt, sub in df.groupby("market_type", sort=True):
         frames[mt] = fit_bin_frame(sub["winning_bin"], sub["actual_temp_c"])
