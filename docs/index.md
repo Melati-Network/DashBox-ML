@@ -14,6 +14,7 @@ Welcome to the internal documentation site for the **DashBox-ML** Edge Extractio
 | Understand the **as-built pipeline architecture & decision logic** | [Architecture Guide](ARCHITECTURE.md) |
 | Read about the **Virtual Shadow Trading framework** and its mechanics | [Architecture — §4. Shadow Trading](ARCHITECTURE.md#4-virtual-shadow-trading-framework) |
 | Review the **empirical evidence** of tradeable edges in raw book data | [Edge Investigation](EDGE_INVESTIGATION.md) |
+| Read the **complementary-token arbitrage analysis** (mint/merge mechanics, real findings, ML integration plan) | [Arbitrage Opportunity Analysis](ARBITRAGE_OPPORTUNITY_ANALYSIS.md) |
 | Study **what the models learn** and their feature engineering scopes | [Parameters & Learning Contract](parameter.md) |
 | Review the core **north-star trading strategy** and EV logic | [Strategy — EEE v1.3](EEE_v1.3.md) |
 | Track active **technical debt, backlogs, and milestone plans** | [Tracked Debt](DEVELOPER_DEBT.md) · [Execution Plan](DEVELOPER_DEBT_PLAN.md) |
