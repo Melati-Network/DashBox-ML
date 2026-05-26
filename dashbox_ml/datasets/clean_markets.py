@@ -52,6 +52,8 @@ from typing import Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from dashbox_ml.utils.tick_filter import filter_quote_rows
+
 logger = logging.getLogger(__name__)
 
 DEAD_BID_MAX = 0.005   # observed placeholder: best_bid ≈ 0.001
@@ -73,8 +75,12 @@ def build_city(
     city = db_path.stem
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
+        # D33 (2026-05-26): include `source` so downstream callers can filter
+        # by C42 quote/trade discrimination. Pull all rows; do the filter in
+        # Python via filter_quote_rows for one canonical filter implementation.
         ticks = _read(conn, "SELECT timestamp, token_id, bin, side, "
-                      "best_bid, best_ask, bid_depth, ask_depth FROM ticks")
+                      "best_bid, best_ask, bid_depth, ask_depth, "
+                      "source FROM ticks")
         bt = _read(conn, "SELECT condition_id, bin, token_id_yes, "
                    "token_id_no FROM bin_tokens")
         mi = _read(conn, "SELECT condition_id, market_type, target_date "
@@ -89,6 +95,15 @@ def build_city(
 
     if ticks.empty or bt.empty:
         logger.warning(f"{city}: empty ticks/bin_tokens — skipping")
+        return pd.DataFrame()
+
+    # D33 (2026-05-26): drop last_trade_price ghost rows and price_change
+    # partials BEFORE the dead-quote logic below. Otherwise trade-tape prints
+    # (where bid == ask) would get flagged as `is_dead_quote = False` even
+    # though they aren't quotes at all.
+    ticks = filter_quote_rows(ticks, city=city)
+    if ticks.empty:
+        logger.warning(f"{city}: no ticks after quote-row filter — skipping")
         return pd.DataFrame()
 
     # tick.token_id matches token_id_yes (side YES) or token_id_no (NO).

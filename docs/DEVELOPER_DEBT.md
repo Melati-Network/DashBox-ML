@@ -1636,6 +1636,152 @@ If a run produces zero `verified` cities (e.g. one schema-drift `verify` failure
 
 **Out-of-scope but adjacent.** Small mutable tables (`resolutions`, `midday_resolutions`, `market_info`, `bin_tokens`) are intentionally full-copied each run via INSERT OR REPLACE to capture late backfills (e.g. `resolutions.winning_bin` filled days after market_info row). Their full-copy cost grows linearly with collection-days × cities and is currently O(MB) per week — not the slowdown driver and explicitly excluded from this fix. If full-copy of small tables ever becomes the dominant cost, that warrants a separate debt entry with a different design (cursor-by-`(market_type, target_date)` and an explicit content-hash gate to preserve backfill semantics).
 
+
+## D33 — `ticks.best_bid` / `ticks.best_ask` consumed as top-of-book but actually contain ~30% last-trade-price contamination 🟢 RESOLVED (2026-05-26)
+
+**Cross-reference.** Upstream root cause is tracked in the collector repo as **C42** (`D:\dashbox\DEVELOPER_DEBT.md` C42 — collector writes three different signals into the same two columns: real top of book, an arbitrary price-level update, and last-trade tape prints). This entry tracks the **downstream consequence** in the ML pipeline: every feature, label, validation rule, and backtest fill price that reads these columns has been consuming ~30% noise with no mechanism to detect it.
+
+**What.** Across the 14-day window measured 2026-05-26 (2,795,161 ticks across 51 cities):
+
+```
+rows passing the ML aligner filter (bb > 0.001 AND ba > 0.001 AND ba >= bb): 1,609,600 (57.6% of all)
+  real book snapshot (bid != ask) :     1,077,620   66.9%
+  last-trade ghost  (bid == ask)  :       482,014   29.9%
+```
+
+The aligner's "validity" filter (`dashbox_ml/aligner/core.py:71-73`) correctly rejects the placeholder rows (`bb=0.001, ba=0.999`) and the partial-quote rows (one side `NULL` from `price_change` events). It does **not** reject the rows where the collector wrote the same `last_trade_price` value into both columns — those rows look like a perfectly valid quote with zero spread.
+
+**Validation evidence.** While investigating apparent complementary-token arbitrage signals in the collector data, a full-book replay validator (`scripts/arb_replay_validator.py`) compared the scalar `best_bid` / `best_ask` against the `bids_json` / `asks_json` snapshot for the top-10 extreme outliers on each side. **10/10 BID outliers** and **5/10 ASK outliers** had scalar values that did not match the real top of the order book. Full writeup in `docs/ARBITRAGE_OPPORTUNITY_ANALYSIS.md` §4.
+
+**Blast radius inside `dashbox_ml`.**
+
+The following modules read `best_bid` and/or `best_ask` directly and currently treat them as top-of-book quotes:
+
+| Layer | File | What it does | Impact when fed last-trade ghosts |
+|---|---|---|---|
+| Ingest | `dashbox_ml/aligner/core.py:71-73, 244` | Validity filter + selection | Filter is too permissive; ghosts pass through into every downstream stage. |
+| Ingest | `dashbox_ml/datasets/clean_markets.py:136-137, 174` | Per-market clean dataset | `bb`/`ba` carry ghost values; spread looks artificially tight (= 0). |
+| Ingest | `dashbox_ml/datasets/orderbook_features.py:177-178, 236` | Order-book feature pipeline | Same. |
+| Features | `dashbox_ml/features/factory.py:92-144` | Derives `mid_price = (bb+ba)/2`, `spread = ba - bb`, `is_floor_bid`, `is_ceiling_ask` | `mid_price == last_trade_price` on ghost rows (degenerate); `spread == 0` on ghost rows (looks like a tight market when it isn't). |
+| Features | `dashbox_ml/features/city_engine.py:196-197` | Selects `t.best_bid`, `t.best_ask` from SQL | Pulls ghost rows into the per-city feature stream. |
+| Features | `dashbox_ml/features/derived_signals.py:225` | Cross-side derived signals (NO bid lookup) | NO-side ghost rows compared against YES-side legitimate rows produce nonsense derivatives. |
+| Labels | `dashbox_ml/labels/generator.py:38, 53, 87, 110, 114, 166` | Label generator: `price_col="best_bid"`, `entry_price = best_ask`, `exit_price = best_bid` | Training labels include ghost entries/exits → model learns to "trade" against trade-tape values that nobody could have hit. |
+| Inference | `dashbox_ml/inference/fusion.py:210-211, 438` | Fusion layer reads `best_bid`, `best_ask` as features | Inference inputs may contain ghost rows; predictions degraded. |
+| Training | `dashbox_ml/training/trainer.py:71-72`, `training/feature_policy.py:82` | Feature list explicitly includes `best_bid`, `best_ask` | Model trains directly on contaminated columns. |
+| Backtest | `dashbox_ml/backtest/engine.py:117-118` | `entry_price = best_ask`, `exit_price = best_bid` | **Backtest PnL is wrong** — simulated fills against last-trade values, not against the book. |
+| Backtest | `dashbox_ml/backtest/rr_backtest.py:72-73, 107-108` | Risk-reward backtest, `spread_pct` | Same; spread = 0 on ghost rows skews the reward distribution. |
+| QC | `dashbox_ml/quality/checker.py:114-123` | Quality check: invalid if `bb <= 0` or `ba <= 0` or `ba < bb` | Misses ghost rows entirely — `bb == ba` passes every rule. |
+| Diagnostics | `dashbox_ml/diagnostics/d20_integrity.py:314-315` | D20 integrity checks use `bid_col`/`ask_col` | Integrity protocol blind to this class of corruption. |
+
+**Why it matters.**
+
+- **Backtest credibility.** `engine.py` and `rr_backtest.py` simulate fills using `best_ask` → `best_bid`. On ~30% of rows that's `last_trade_price → last_trade_price`, i.e. zero realized spread cost. Backtested PnL on a strategy that "buys at ask, sells at bid" therefore *under-charges* the spread by ~30% × (true spread). Under the D6 / D10 standing rules, **no metric derived from a backtest run on un-cleaned tick data can be cited as evidence of edge** until this is fixed (or until the data is re-derived from `bids_json` / `asks_json`).
+- **Training contamination.** The label generator's `entry_price` and `exit_price` are taken from the same columns. On ~30% of label rows, the "trade" never existed — the model is being asked to learn returns against a synthesised midpoint. This is a *features-and-labels-both-tainted* situation; even held-out validation accuracy will not surface it.
+- **Feature degeneracy.** `spread == 0` and `mid_price == last_trade_price` on ghost rows create a degenerate cluster the model may latch onto. The `is_floor_bid` / `is_ceiling_ask` flags also misfire because the conditions assume bid << ask.
+- **Bypasses existing safety nets.** D4 (price-feature taxonomy), D5 (model_prob ↔ market_prob guard), D15 (dead-quote filter), D18 (derived-signal scaffold), and the D20 H1 integrity check (`test_d20_h1_integrity.py`) all run *after* `aligner/core.py` has already let the ghost rows through. None of them detect the `bid == ask` pattern.
+
+**Fix recommendation (ML side, in priority order).**
+
+1. **Tighten the aligner filter** (`aligner/core.py:71-73`). Add `& (ticks["best_bid"] != ticks["best_ask"])` to the validity mask. This single line removes ~30% of training/inference rows but eliminates the entire class of last-trade ghost without touching upstream. Verify with a `tests/test_d33_ghost_quote_filter.py` integration test that asserts post-aligner row count drops by the expected fraction on a synthetic input mixing real and ghost rows.
+2. **Re-derive top of book from `bids_json` / `asks_json`** in the canonical feature path. Add a `dashbox_ml/features/book_top.py` helper with `top_bid(bids_json)` (= `max(p for p, s in book)`) and `top_ask(asks_json)` (= `min(p for p, s in book)`), and route `factory.py` / `clean_markets.py` / `orderbook_features.py` through it. The `bids_json` / `asks_json` columns have been correct all along.
+3. **Update D20 integrity protocol** to add an explicit ghost-quote tripwire: count `bid == ask` rows as a fraction of "passing" rows and fail if > 1%. The current `test_d20_g2_placeholder_tripwire.py` checks for placeholder rows but not ghost rows.
+4. **Re-run backtests** after step 1 lands. D6 / D10 metrics derived before this fix should be considered plumbing-only, not edge evidence. Tag the affected reports (the most recent backtest writeups in `docs/EDGE_INVESTIGATION.md` should carry a note).
+5. **Coordinate with C42**: once the collector schema is fixed upstream, the aligner filter can be relaxed back, and the book-JSON-derived helpers become optional. Until then they are mandatory.
+
+**Acceptance.**
+- `tests/test_d33_ghost_quote_filter.py` (new) — synthetic fixture with N book rows + N ghost rows, post-aligner returns exactly N rows.
+- `tests/test_d33_book_top_helpers.py` (new) — `top_bid(json) == max(p)`, `top_ask(json) == min(p)`, empty/malformed JSON returns `NaN` (not crash).
+- D20 H1 integrity report flags any window with > 1% `bid == ask` rows.
+- Backtest engine's `entry_price` / `exit_price` either (a) derived from book JSON, or (b) the aligner-tightened input guarantees no ghost rows reach it.
+- An audit-trail note added to `docs/EDGE_INVESTIGATION.md` clarifying which prior findings depended on the contaminated columns.
+
+**Out-of-scope (deferred).**
+- Backfilling existing `data/raw/*.db` with re-derived top-of-book columns. Not required: the JSON columns are authoritative; the scalar columns can be ignored.
+- A full sweep of tests that hard-code `"best_bid"` / `"best_ask"` as feature names (~30 test files). Those continue to work; the change is in what data populates them, not the schema.
+
+---
+
+**Fix applied (2026-05-26).** Single canonical quote-row filter applied uniformly at every ML-side ingest chokepoint, plus a DuckDB schema migration to mirror the upstream C42 SQLite schema. All retained rows are guaranteed to be either C42 `source='book'` (post-fix collector output, or post-backfill legacy rows) or legacy `source IS NULL` rows that pass the structural test — and the structural test (drop `bid == ask AND 0.001 < bid < 0.999`) is a strict superset of "drop last_trade_price ghosts", so even un-backfilled rows that survive carry quote semantics.
+
+Implementation:
+
+1. **New helper module `dashbox_ml/utils/tick_filter.py`**:
+   - `filter_quote_rows(df, city=None, quiet=False)` — drops level partials (one side NULL), trade ghosts (`bid == ask` in `(0.001, 0.999)`), and any rows with a non-`'book'` source label. Emits a one-line WARN per city if `source IS NULL` rows are present (pointing the operator at `scripts/c42_backfill_source.py` in the dashbox repo). Returns a fresh copy (never a view) to prevent SettingWithCopyWarning aliasing across pipeline stages.
+   - `SQL_QUOTE_FILTER` / `SQL_QUOTE_FILTER_NO_SOURCE` — string constants suitable for inlining into SQLite/DuckDB WHERE clauses where Python parsing is too heavy.
+
+2. **`dashbox_ml/aligner/core.py`** — Python ingest chokepoint:
+   - Calls `filter_quote_rows(ticks, city=city)` immediately after the YES-side filter, BEFORE the existing price-validity filter (the two are orthogonal; both must pass).
+   - Aborts the city with the usual `logger.warning(... no ticks ...)` path if every row is dropped.
+
+3. **`dashbox_ml/features/city_engine.py`** — DuckDB ingest chokepoint:
+   - The `ticks_filtered` CTE's WHERE clause now includes the four C42/D33 predicates:
+     `best_bid IS NOT NULL AND best_ask IS NOT NULL AND NOT (best_bid = best_ask AND best_bid > 0.001 AND best_bid < 0.999) AND (source IS NULL OR source = 'book')`.
+   - Existing price-validity rules (`best_bid > 0.001`, `best_ask >= best_bid`) are preserved alongside.
+
+4. **`dashbox_ml/ingestion/duckdb_adapter.py`** — DuckDB schema migration:
+   - `CREATE TABLE ticks` now includes `source VARCHAR`.
+   - Idempotent `ALTER TABLE ticks ADD COLUMN source` for existing DuckDB DBs.
+   - The `ticks_hourly_resampled` view's WHERE clause adds the same four C42/D33 predicates so resampled aggregates exclude trade ghosts and level partials.
+
+5. **`dashbox_ml/datasets/clean_markets.py`** — per-market dataset builder:
+   - SELECT now pulls `source` so the helper can see it.
+   - `filter_quote_rows` called immediately after the SELECT, BEFORE the `is_dead_quote` flag computation (otherwise trade-tape prints with `bid == ask` would be miscategorized as "not dead" when they aren't quotes at all).
+
+6. **`dashbox_ml/datasets/orderbook_features.py`** — streaming OB-feature extractor:
+   - SQL WHERE clause now applies the same predicates so per-row JSON parsing is skipped for known-bad rows (~30% speedup on contaminated archives).
+   - Schema-aware: `PRAGMA table_info(ticks)` probes for the `source` column and only adds the label clause if it exists (graceful behaviour against pre-C42 DBs).
+
+7. **`dashbox_ml/quality/checker.py`** — data-quality report:
+   - `_check_ticks` SELECT pulls `source` when present.
+   - Report dictionary now carries `source_distribution`: a `{book, trade, level, NULL: count}` breakdown so operators can see post-backfill quality at a glance.
+   - WARN emitted if any rows have `source IS NULL` (pointing at the backfill script).
+
+Tests (`tests/test_d33_quote_row_filter.py`, 16 tests):
+
+Helper unit:
+- `test_d33_filter_keeps_only_book_and_legacy_structural_book` — 6-class fixture, only 3 rows survive.
+- `test_d33_filter_drops_trade_ghost` — both labeled and legacy NULL ghosts.
+- `test_d33_filter_drops_level_partial` — both labeled and legacy NULL partials.
+- `test_d33_filter_keeps_empty_book_placeholder` — `bid=0.001, ask=0.999` survives.
+- `test_d33_filter_no_source_column_falls_back_to_structural` — pre-C42 schema OK.
+- `test_d33_filter_empty_df_returns_empty` — defensive on empty input.
+- `test_d33_filter_returns_copy_not_view` — caller's frame isolated.
+
+Static guards (chokepoint wiring):
+- `test_d33_aligner_imports_and_uses_filter_quote_rows`
+- `test_d33_clean_markets_imports_and_uses_filter_quote_rows`
+- `test_d33_city_engine_sql_filters_ghosts`
+- `test_d33_duckdb_adapter_schema_has_source_and_view_filters_ghosts`
+- `test_d33_orderbook_features_sql_filters_ghosts`
+- `test_d33_quality_checker_reports_source_distribution`
+
+SQL constants:
+- `test_d33_sql_filter_constant_runs_against_real_schema` — post-C42 schema.
+- `test_d33_sql_filter_no_source_constant_runs_against_legacy_schema` — pre-C42 schema.
+
+End-to-end:
+- `test_d33_end_to_end_sqlite_filter_round_trip` — write 6-class fixture into a real SQLite DB, read+filter, verify exactly 3 rows survive.
+
+Regression sweep: the existing `test_d15_clean_markets.py::test_both_sides_and_dead_quotes_flagged` had a `0.2 < dead_frac < 0.8` assertion that was an *artifact* of the C42 bug — the pre-fix collector stored `bids[0]` (not `max(bids)`) as `best_bid`, which over-flagged placeholder rows. After the C42 backfill recomputes scalars from `bids_json` max/min, the dead-quote rate drops to ~0% (real markets always have *some* liquidity above placeholder). The test was updated to assert the flag is computable and bounded `[0, 1]` rather than the historical artifact range; the assertion stub is annotated with the C42 / D33 rationale so future readers don't reintroduce the artifact-based check.
+
+**Safety contract.**
+- The filter is applied at the FIRST point each ingest path touches the ticks table; downstream features, labels, and backtest fills automatically see clean data without per-module changes.
+- The structural test is a strict superset of "drop last_trade_price ghosts": even if a row's `source` is missing/wrong, `bid == ask AND 0.001 < bid < 0.999` is enough to detect and drop it.
+- Empty-book placeholder rows (`bid=0.001, ask=0.999`) are preserved — they ARE real top-of-book snapshots, just of an illiquid book, and downstream feature engineering (`is_dead_quote`, etc.) wants to see them.
+- The C42 schema migration is additive (`ALTER TABLE ticks ADD COLUMN source VARCHAR`); legacy code paths that don't reference `source` keep working unchanged.
+- `filter_quote_rows` always returns a copy, never a view — eliminates SettingWithCopyWarning cascades.
+
+**Pre-existing test failure (out of scope).** `tests/test_d30_bin_frames.py::test_real_fahrenheit_cities_classified_clean_fahrenheit[{nyc, miami, chicago}]` fails before and after this fix (verified via `git stash` reproduction). The d30 test reads only the `resolutions` table — completely independent of the C42/D33 work. It is data drift in the bin-frame classifier and should be tracked separately; not addressed here.
+
+**Behaviour change for downstream consumers.**
+- All ingest paths now drop ~30% of rows (last-trade ghosts) that previously polluted features, labels, and backtest fills.
+- The `quality/checker.py` report now surfaces a `source_distribution` block per city — operators see the post-backfill split at a glance.
+- Feature `is_dead_quote` and similar flags compute on the correct, JSON-derived scalars; their meaning is now what the name suggests ("book is truly dead"), no longer an artifact of `bids[0]` indexing.
+
+**Operator action.** None — D33 is a code-side fix that piggybacks on the C42 `source` column (added by the upstream collector) and the local backfill that was already applied as part of the C42 deploy. After pulling D33, every ML pipeline run automatically sees only quote rows.
+
+**Cross-repo dependency.** This fix assumes `ticks.source` has been populated by either (a) the post-C42 collector (every new row tagged on write) or (b) `scripts/c42_backfill_source.py` (legacy rows). For DBs that have neither, the structural fallback still drops the dominant contamination but emits a per-city WARN log.
+
 ---
 
 

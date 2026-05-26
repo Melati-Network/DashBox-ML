@@ -214,9 +214,25 @@ def extract_city(
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     rows: List[dict] = []
     try:
+        # D33 (2026-05-26): filter at SQL WHERE to avoid wasting per-row JSON
+        # parse on trade ghosts and level partials. Probe for the C42 `source`
+        # column and include the label filter only if it exists; the
+        # structural filter (bid != ask in normal range) catches the legacy
+        # case where the column was never added.
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(ticks)")]
+        source_clause = (
+            "AND (source IS NULL OR source = 'book')"
+            if "source" in cols else ""
+        )
         cur = conn.execute(
             "SELECT timestamp, token_id, bin, side, best_bid, best_ask, "
-            "bids_json, asks_json FROM ticks")
+            "bids_json, asks_json FROM ticks "
+            "WHERE best_bid IS NOT NULL "
+            "  AND best_ask IS NOT NULL "
+            "  AND NOT (best_bid = best_ask "
+            "           AND best_bid > 0.001 AND best_bid < 0.999) "
+            f"  {source_clause}"
+        )
         while True:
             batch = cur.fetchmany(chunk)
             if not batch:

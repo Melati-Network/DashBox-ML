@@ -83,8 +83,15 @@ class QualityChecker:
         return result
 
     def _check_ticks(self, conn: sqlite3.Connection) -> Dict:
+        # D33 (2026-05-26): include `source` column if present, so the quality
+        # report can show the C42 quote/trade/level distribution. Older DBs
+        # missing the column get NULL for every row — handled below.
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(ticks)")]
+        select_cols = "timestamp, best_bid, best_ask, bid_depth, ask_depth"
+        if "source" in cols:
+            select_cols += ", source"
         df = pd.read_sql_query(
-            "SELECT timestamp, best_bid, best_ask, bid_depth, ask_depth FROM ticks ORDER BY timestamp",
+            f"SELECT {select_cols} FROM ticks ORDER BY timestamp",
             conn,
             parse_dates=["timestamp"],
         )
@@ -124,6 +131,26 @@ class QualityChecker:
         report["null_pct"] = round(null_pct, 4)
         if null_pct > self.MAX_NULL_PCT:
             self.issues.append(f"ticks: null rate {null_pct:.1%} > {self.MAX_NULL_PCT:.0%}")
+
+        # D33: report C42 source distribution (informational; no fail).
+        if "source" in df.columns:
+            src_counts = df["source"].fillna("NULL").value_counts().to_dict()
+            report["source_distribution"] = {
+                k: int(v) for k, v in src_counts.items()
+            }
+            n_null = int(df["source"].isna().sum())
+            if n_null > 0:
+                self.warnings.append(
+                    f"ticks: {n_null} rows with source=NULL — run "
+                    "`python scripts/c42_backfill_source.py` (in dashbox repo) "
+                    "to tag legacy rows"
+                )
+        else:
+            self.warnings.append(
+                "ticks: schema missing `source` column (pre-C42 DB) — run "
+                "the collector with the current schema and the backfill "
+                "script to upgrade"
+            )
 
         return report
 

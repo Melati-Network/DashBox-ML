@@ -144,6 +144,11 @@ class CityFeatureEngine:
         """Query DuckDB for aligned snapshots (replicates aligner joins)."""
         since_str = since.isoformat() if since is not None else "1970-01-01T00:00:00+00:00"
 
+        # D33 (2026-05-26): drop last_trade_price ghost rows (bid==ask in the
+        # normal range) and price_change partial rows (one side NULL). Uses
+        # the C42 `source` column when present (preferred); structural test
+        # is the safety net for legacy NULL-source rows. Keep the existing
+        # price-validity rules (orthogonal) below.
         query = """
         WITH
         ticks_filtered AS (
@@ -160,6 +165,11 @@ class CityFeatureEngine:
             FROM ticks
             WHERE city = ?
               AND side = 'YES'
+              AND best_bid IS NOT NULL
+              AND best_ask IS NOT NULL
+              AND NOT (best_bid = best_ask
+                       AND best_bid > 0.001 AND best_bid < 0.999)
+              AND (source IS NULL OR source = 'book')
               AND best_bid > 0.001
               AND best_ask > 0.001
               AND best_ask >= best_bid

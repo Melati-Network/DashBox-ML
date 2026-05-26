@@ -77,9 +77,19 @@ class DuckDBIngestor:
                 best_ask DOUBLE,
                 bid_depth BIGINT,
                 ask_depth BIGINT,
+                source VARCHAR,
                 PRIMARY KEY (city, timestamp, token_id)
             )
         """)
+        # D33 (2026-05-26): mirror the upstream C42 schema migration. Existing
+        # DuckDB ticks tables created before this date are missing `source`;
+        # add it idempotently. Without the column, BY-NAME inserts from SQLite
+        # (which has source after C42 / backfill) would error out.
+        try:
+            conn.execute("ALTER TABLE ticks ADD COLUMN source VARCHAR")
+        except Exception:
+            pass  # Column already exists
+
         # 1-hour resampled ticks view in DuckDB. Aggregates to one row per
         # (hour, token, bin, side) with depth-weighted mid-price.
         #
@@ -92,6 +102,11 @@ class DuckDBIngestor:
         # ticks. The model now consumes `is_dead_quote` / `is_zero_spread`
         # / `is_wide_spread` flags emitted by FeatureFactory instead of
         # losing the rows here.
+        #
+        # D33 (2026-05-26): drop last_trade_price ghost rows (bid==ask in
+        # normal range) and price_change partial rows (one side NULL). Uses
+        # the C42 `source` column when present; structural test catches the
+        # legacy NULL case.
         conn.execute("""
             CREATE OR REPLACE VIEW ticks_hourly_resampled AS
             SELECT
@@ -106,7 +121,12 @@ class DuckDBIngestor:
                 avg(ask_depth) AS ask_depth,
                 avg((best_bid + best_ask) / 2.0) AS mid_price
             FROM ticks
-            WHERE best_bid > 0.001
+            WHERE best_bid IS NOT NULL
+              AND best_ask IS NOT NULL
+              AND NOT (best_bid = best_ask
+                       AND best_bid > 0.001 AND best_bid < 0.999)
+              AND (source IS NULL OR source = 'book')
+              AND best_bid > 0.001
               AND best_ask > 0.001
               AND best_ask >= best_bid
             GROUP BY city, date_trunc('hour', timestamp), token_id, bin, side

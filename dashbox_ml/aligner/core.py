@@ -8,6 +8,7 @@ import pandas as pd
 import numpy as np
 
 from dashbox_ml.utils.db import read_tables
+from dashbox_ml.utils.tick_filter import filter_quote_rows
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,17 @@ class Aligner:
             logger.warning(f"{city}: no YES ticks, skipping.")
             return None
 
-        # Data quality filter: remove rows with zero, negative, or extreme prices
+        # D33 (2026-05-26): drop last_trade_price ghost rows and price_change
+        # partials. Uses the C42 `source` column when present (preferred) and
+        # falls back to structural signature for legacy un-backfilled rows.
+        ticks = filter_quote_rows(ticks, city=city)
+        if ticks.empty:
+            logger.warning(f"{city}: no ticks after quote-row filter, skipping.")
+            return None
+
+        # Standard price-validity filter (orthogonal to quote-row filter:
+        # rejects zero, negative, or crossed-book rows that survived the
+        # ghost filter — e.g. placeholder bid=0/ask=1 with source='book').
         ticks = ticks[
             (ticks["best_bid"] > 0.001) &
             (ticks["best_ask"] > 0.001) &
