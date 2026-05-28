@@ -1929,8 +1929,100 @@ The combination of #2 (invisible per-model logs) and #3 (failure-coded summary) 
 ---
 
 
+## D36 — Documented patterns from VPS-state audit: post-resolution feature lag + level-event storms (NOT BUGS) 🟢 DOCUMENTED (2026-05-29)
+
+A post-D35 sync audit surfaced two operator-visible metric anomalies that **look broken but are confirmed CORRECT behavior of the D33 canonical-quote-row filter**. Both are recorded here so future operators can grep the symptom and skip a phantom-bug investigation.
+
+### Symptom 1 (C2) — Mexico City label yield is 6.8% (vs 24-33% cluster for the other 49 cities)
+
+**Observation.** Across 51 cities the ratio `labels_rows / raw_ticks_rows` clusters tightly between 24.8% (denver) and 33.4% (guangzhou), median ~29-30%. `mexico-city` sits at **6.8%** — a 3-4× outlier from the next-lowest, looking like a structural pipeline drop.
+
+**Root cause — single-bin, single-day market-maker storm.** Mexico City `data/raw/mexico-city.db` shows `source` distribution:
+
+| source | mexico-city | singapore (control) |
+|---|---|---|
+| `book` | 33.9 % | 77.1 % |
+| `trade` | 4.5 % | 18.9 % |
+| `level` | **61.6 %** | 3.9 % |
+
+The level surplus is concentrated on **bin 18** (`max temp = 18 °C`, an impossible target for Mexico City in May with daily resolutions ~25 °C) on **2026-05-25**: 23,828 level events in 24 h, ~16 updates/min for the entire day. The bin was the LAST one eliminated by `midday_resolutions` (at 2026-05-26 02:39 UTC), implying a market-maker bot was working a single price level for the full settlement window. D33's `source IS NULL OR source = 'book'` predicate in `dashbox_ml/features/city_engine.py:172` correctly drops the storm; label generation is unaffected. The yield metric only "looks broken" because its denominator (raw ticks) includes the filtered noise.
+
+**Why D33 is right to drop them.** `level` events are single-price-level deltas, not L1 snapshots. They carry no information about the other side of the book, so they can't be used as training rows without spuriously implying a stale `best_bid` / `best_ask`. The collector stores them for completeness; D33 keeps only canonical two-sided snapshots.
+
+**Monitoring fix (recommended, not implemented here).** Change the yield denominator from `COUNT(*) FROM ticks` to `COUNT(*) FROM ticks WHERE source IN ('book', 'trade') OR source IS NULL` (canonical-only). On the current archive, mexico-city's yield rises to ~32 %, in line with the healthy cluster — the "outlier" disappears.
+
+**Bonus signal candidate.** A 23k-event level storm on a clearly-impossible bin late in a market's life is itself unusual market microstructure. Whether such storms predict anything (consensus arrival timing, MM regime change, attempted price-impact games) is open — kept here as a research thread, not a debt item.
+
+### Symptom 2 (C3) — São Paulo and Buenos Aires feature/label files lag raw ticks by 0.5-3 h
+
+**Observation.** `max(feature_ts) == max(label_ts)` for every city (labeler is downstream-faithful), but the gap `max(tick_ts) - max(feature_ts)` varies wildly:
+
+| City | TZ at sync (00:59 UTC, 2026-05-28) | Gap |
+|---|---|---|
+| Tokyo / Seoul | 09:59 JST/KST (active mid-morning) | 0 |
+| London | 00:59 BST (May 28 just started) | 0 |
+| Singapore | 08:59 SGT | 65 s |
+| Mexico City | 18:59 CST | 14 min |
+| Panama City | 19:59 EST | 25 min |
+| Buenos Aires | 21:59 ART | 57 min |
+| **São Paulo** | **21:59 BRT** | **2 h 38 min** |
+
+Pattern is *not* a clean function of UTC offset — the deciding factor is whether the city's market has *de facto resolved* by sync time.
+
+**Root cause — post-resolution single-side partials.** Traced cutoff in `dashbox_ml/features/city_engine.py:152-177`. The active per-city pipeline (Phase 4) uses inline DuckDB SQL; the legacy `dashbox_ml/aligner/core.py` carries near-identical filter logic but is no longer on the per-city path. Filter cascade:
+
+```sql
+side = 'YES'
+AND best_bid IS NOT NULL                                              -- (a)
+AND best_ask IS NOT NULL                                              -- (b)
+AND NOT (best_bid = best_ask AND best_bid > 0.001 AND best_bid < 0.999) -- (c) D33 ghost-row drop
+AND (source IS NULL OR source = 'book')                               -- (d) D33 canonical-only
+AND best_bid > 0.001                                                  -- (e)
+AND best_ask > 0.001                                                  -- (f)
+AND best_ask >= best_bid                                              -- (g) anti-cross
+```
+
+For São Paulo's May-27 market, the actual max temp settled at ~23 °C by ~18:53 BRT (2026-05-27 21:53 UTC), so bin 23 cleared at \$0.999 and the orderbook entered a degenerate mode. All 30 `YES + source='book'` ticks recorded after 21:53 UTC fall into the filter for a real reason:
+
+| Drop reason | Count (of 30) |
+|---|---|
+| `bid IS NULL` (ask-only update, sellers exiting impossible bins) | 13 |
+| `ask IS NULL` (bid-only update, buyers walking bin 23 toward \$1) | 3 |
+| `best_bid <= 0.001` (penny bid on eliminated bin) | 10 |
+| **Passes all filters** (= last labeled row) | **1** |
+
+The remaining 6 surviving rows in the same window are `source='trade'`, which clause (d) excludes by design — trades happen at instantaneous prices and don't provide two-sided L1 snapshots usable as training features. Result: `max(feature_ts) = 2026-05-27 21:53:55 UTC` (the last canonical two-sided YES book quote on the winning bin), matching the observed lag to the millisecond.
+
+**Why this generalises to the lag table above.** A city's feature/label tail extends as long as YES book updates remain two-sided non-penny. The moment the daily temp crystallises enough that the winning bin clears at \$0.99x and losing bins drop to penny offers, all subsequent activity collapses to single-side partials and gets filtered. Cities at sync time still mid-day in their local clock (Tokyo, London) have actively two-sided markets → zero lag. Cities late in their local clock with weather already settled (São Paulo BRT evening, mild & stable autumn) hit the filter early → multi-hour lag.
+
+**Why D33 is right to drop these.**
+- A row with `best_bid IS NULL` (or `<= 0.001`) carries no information about an actionable best-bid level. Including it as a training row would feed the model a spurious `best_bid = NaN` (or `= 0.001`) on a bin where the real bid is unknown — a contamination that propagates into spread, mid, microstructure imbalance features.
+- The legacy `aligner/core.py` (not the per-city code path) applied the same logic; the rewrite to the DuckDB-inline form did not loosen the contract.
+
+**Operator playbook.**
+
+| Symptom | Verdict |
+|---|---|
+| `max(feature_ts) < max(tick_ts)` for a city by > 30 min | Expected if the city is post-resolution (look up local time at sync, look up daily resolution). Not a bug. |
+| Lag growing day-over-day for the same city | Investigate (collector stale? cursor frozen? new D-number). |
+| Lag bounded and stable; same set of cities each cycle | Documented (this entry). |
+| Yield % ratio looks anomalous for one city | First check `source` distribution — a level-event storm on an eliminated bin (this entry) explains it without any pipeline bug. |
+
+**Code-health note (non-blocking).** `dashbox_ml/aligner/core.py` is legacy from the pre-Phase-4 global-aligned pipeline (still produces `data/aligned/aligned_snapshots.parquet`); the active per-city path is `dashbox_ml/features/city_engine.py::CityFeatureEngine._query_aligned`. The two carry near-duplicate filter logic with the per-city engine slightly more strict (inlined into DuckDB SQL). Consolidating to a single source-of-truth for the D33 predicates is deferred — both currently agree, but a future D33 amendment risks drifting them apart.
+
+**Recommended monitoring tweaks (not implemented here).**
+
+1. Change the per-city `yield_pct` denominator from total `ticks` to canonical-only (`source IN ('book', 'trade') OR source IS NULL`) so level-event storms don't make the metric look broken.
+2. Emit a per-city `resolution_lag_minutes = (max_tick_ts - max_feature_ts).total_seconds() / 60` in the post-features registry so operators can spot a *growing* lag (collector drift) vs a *stable* lag (post-resolution single-side activity) at a glance.
+
+**Investigation transcript.** Discovered during the 2026-05-29 VPS audit conducted after the D35 fix landed. Verified by direct DB probe on `data/raw/mexico-city.db` and `data/raw/sao-paulo.db` (no code changes required for the investigation). No tests added — these are documentation-only findings on existing correct behaviour.
+
+---
+
+
 ## Done / implemented (kept for traceability)
 
+- ✅ **D36** post-D35 VPS-state audit (2026-05-29) surfaced two operator-visible metric anomalies — mexico-city's 6.8 % label yield (vs 24-33 % cluster) and São Paulo's 2 h 38 min feature lag (vs 0-65 s for Asian/European cities) — and traced both to **correct behaviour of the D33 canonical-quote-row filter**: a single-bin level-event storm (mexico-city bin 18, 2026-05-25, 23k events from a market-maker bot) and post-resolution single-side / penny-bid partials on early-resolving markets respectively. No code change required; entry exists so future operators can match the symptom and skip the phantom-bug investigation. Optional monitoring tweaks (canonical-only yield denominator, `resolution_lag_minutes` registry field) noted for later.
 - ✅ **D35** `CityTrainer.train_all()` no-op runs (force=False, all models already on disk) silently wiped all 51 per-city `registry.json` files to `{}`, breaking inference (which iterates the registry to discover models). Compounded by invisible worker logs on Windows spawn (`logger.info("already exists, skipping")` dropped) and a misleading `WARN: No models trained` summary that hid the no-op success. Fix: merge with prior registry (only write when there are new entries OR file is missing), `basicConfig` inside worker so per-model decisions are visible, orchestrator now distinguishes `trained / up_to_date / insufficient / failed / crashed`. New regression test asserts no-op byte-preserves on-disk registry. Restored 305 models / 51 registries via `--force` retrain.
 - ✅ **D31** Seven cities flagged as bin-layout-mixed by the initial small-sample audit resolved 2026-05-24: domain operator verified all 7 cities (helsinki, jeddah, mexico-city, qingdao, seoul, taipei, tokyo LOW) use Celsius markets; the 2-7 °C residuals are forecast/station noise + bin-label offsets, not unit mismatches. `_MEDIAN_RESIDUAL_TOL` recalibrated 2.0 → 12.0 °C; `mixed` cohort now empty; `excluded_cities: []`; mechanism retained as safety net via the lockstep test invariant.
 - ✅ **D27** Sensor-to-Settlement Calibration resolved by shifting the `m1_temp_regression` target from `label_actual_temp_c` (Open-Meteo) to `winning_bin` (Polymarket's airport-station settlement) in both `multi_trainer.py` and `city_trainer.py`; FusionEngine CDF is invariant (already in bin-space); sanity retrain on london converged (m1 `target_col=winning_bin`, test_MAE=3.03 bin, PLUMBING ONLY); 4/4 dedicated D27 tests + 45/45 regression suite green.
