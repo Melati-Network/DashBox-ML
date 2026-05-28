@@ -1,5 +1,92 @@
 # DashBox-ML Worklog
 
+## 2026-05-28: 🛑 D35 — CityTrainer no-op run wiped 51/51 registry.json (inference-breaking)
+
+**By:** AI Dev (Claude Opus 4.7 / Claude Code), auditor + developer role,
+investigating with rifo.piuter@gmail.com after `python scripts/train_cities.py`
+(no `--force`) reported `0/51 cities succeeded` despite a successful fresh
+re-ingest + features + labels run.
+
+### Audit findings
+
+The "0/51" message hid three distinct bugs:
+
+1. **CRITICAL DATA LOSS** — `CityTrainer.train_all()` called
+   `self._write_registry({})` unconditionally at the end of every run.
+   When `force=False` and every enabled model already existed on disk,
+   `_train_single` returned `None` for each, leaving the in-memory
+   `registry = {}`. The empty dict was then written, overwriting the
+   prior `registry.json` (per-city training metadata for 305 models) with
+   `{}` (2 bytes × 51 files). `dashbox_ml/inference/city_engine.py`
+   iterates the registry to discover which models to load — an empty
+   registry means 0 models loaded → inference returns inputs unchanged.
+2. **Invisible worker logs (Windows)** — `ProcessPoolExecutor` on
+   Windows uses spawn; workers start in a fresh interpreter with no
+   inherited logging handlers. Every `logger.info("[city] m1 already
+   exists, skipping")` was silently dropped, so the operator had no
+   visibility into what happened.
+3. **Misleading orchestrator message** — when all models were skipped
+   (success no-op), the orchestrator still logged
+   `WARNING: [city] No models trained`, which reads as a failure.
+
+### Fix
+
+- `dashbox_ml/training/city_trainer.py`:
+  * `train_all` loads the prior `registry.json` first, trains only the
+    missing/forced models, and writes the **merged** dict — but only
+    when there are new entries to add OR the file doesn't yet exist.
+    A pure no-op run never touches the file (mtime preserved).
+  * New tracker attrs `skipped_existing`, `skipped_insufficient`, `failed`
+    (reset every `train_all`) so the worker can report categorised
+    outcomes to the orchestrator.
+  * Return value changed to **newly-trained only** (was: same dict that
+    got written). Backward-compatible: existing test asserted
+    `len(reg2) == 0` on the skip-all path; that still holds.
+- `dashbox_ml/training/orchestrator.py`:
+  * `_train_city_worker` now calls `logging.basicConfig(level=INFO, …)`
+    at the top so worker logs land in stdout with format prefix on
+    Windows spawn. Idempotent — only sets if no handlers yet.
+  * Worker returns `{"trained", "skipped_existing", "skipped_insufficient",
+    "failed"}` instead of a bare registry dict.
+  * Per-city log distinguishes three outcomes: training summary line
+    when new entries exist, `"All N models up to date (use --force …)"`
+    at INFO when everything skipped, `"No models trained (<reasons>)"`
+    at WARNING only on real failure.
+  * Terminal summary now reports `trained / up_to_date / insufficient
+    / failed / crashed` counts side-by-side.
+- `tests/test_training_percity.py`:
+  * `test_city_trainer_force_retrain` asserts `skipped_existing` is
+    populated when the second call skips everything.
+  * `test_city_trainer_noop_preserves_registry` — new regression test:
+    the on-disk registry after a no-op `train_all(force=False)` must
+    byte-equal the registry from the prior successful run.
+  * `test_city_trainer_partial_train_merges_registry` — new test: when
+    a subset of models are missing on disk, train_all trains them and
+    **merges** with the prior registry, preserving entries for the
+    models it skipped.
+
+### Verification
+
+- `pytest tests/test_training_percity.py tests/test_inference_percity.py
+  tests/test_d8_model_guard.py tests/test_d10_pipeline_smoke.py
+  tests/test_d20_h1_integrity.py` — **57/57 passed** (8 new + 49 existing).
+- Restoration: `python scripts/train_cities.py --force` →
+  `trained=51, up_to_date=0, insufficient=0, failed=0, crashed=0`,
+  **305 models / 51 city registries** all populated (avg 9.2 KB).
+- Idempotency: re-running without `--force` →
+  `trained=0, up_to_date=50, insufficient=1, failed=0, crashed=0`
+  (1 = lagos, only 2 valid YES ticks) — `amsterdam/registry.json`
+  unchanged at 9351 bytes, mtime preserved.
+- Worker logs now visible: `[wuhan] m1_temp_regression already exists,
+  skipping (use --force to retrain)` with proper timestamp + level
+  prefix.
+
+Cross-ref: `docs/DEVELOPER_DEBT.md` D35, [[d25-spread-filter-rollback]]
+(the 2026-05-24 entry that produced the 305 models the no-op run later
+wiped from the registry).
+
+---
+
 ## 2026-05-24: 🔁 ROLLBACK D25 SPREAD FILTER (misdiagnosed manipulation, restoring 1,430× training data)
 
 **By:** AI Dev (Claude Opus 4.7 / Claude Code), in auditor role

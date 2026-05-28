@@ -1848,9 +1848,90 @@ Regression sweep: 484/484 ML tests pass (was 449/449 with 3 known D30 failures p
 
 ---
 
+## D35 — `CityTrainer.train_all()` wipes `registry.json` to `{}` on no-op runs, breaking inference 🟢 RESOLVED (2026-05-28)
+
+**Symptom.** Operator runs `python scripts/train_cities.py` (no `--force`) after a fresh `sync_vps_delta` + re-ingest + re-feature + re-label. The script reports `0/51 cities succeeded` in 4.8 seconds. Operator reads this as a training failure ("`sepertinya ada bug`"), but the actual root state is worse: **every per-city `registry.json` has been silently overwritten with `{}` (2 bytes × 51 files)**. The `.pkl` model artifacts on disk are untouched, but `dashbox_ml/inference/city_engine.py:_load_models` iterates over the registry dict to decide which models to load — an empty registry means 0 models loaded → `predict()` returns input unchanged with a warning. The entire inference path is broken until a `--force` retrain regenerates the registry entries.
+
+**Three bugs braided together.**
+
+1. **CRITICAL DATA LOSS (the root incident).** `CityTrainer.train_all` was structured as:
+   ```python
+   registry = {}
+   for model_key in enabled:
+       result = self._train_single(model_key, ..., force=force)
+       if result:
+           registry[model_key] = result
+   self._write_registry(registry)   # ← unconditional!
+   ```
+   On a no-op run (`force=False` + every enabled model already exists on disk), `_train_single` returns `None` for every key — but `_write_registry({})` runs anyway, atomically overwriting the prior `registry.json`. Inference, the `model_guard`, `d20_runner`, and `shadow_trading` all read this file as the authoritative model index, so the destruction is silently inference-breaking.
+
+2. **Invisible worker logs on Windows.** `MultiCityOrchestrator` uses `ProcessPoolExecutor` for per-city parallelism. On Windows the default start method is **spawn** — each worker boots in a fresh Python interpreter that inherits no logging handlers from the parent. Every `logger.info("[city] m1 already exists, skipping (use --force to retrain)")` from `_train_single` was therefore silently dropped. Only the parent process's orchestrator logs reached stdout, leaving the operator with no per-model visibility into what the run actually did.
+
+3. **Misleading orchestrator summary.** When all models were skipped, the parent process saw an empty `registry` returned by the worker and logged `WARNING: [city] No models trained`. That message reads as failure when it's actually success no-op. The terminal summary line was `Training complete: 0/51 cities succeeded (0 failed)` — strongly suggests "broken pipeline" when the reality is "everything already trained, just confirm with --force".
+
+The combination of #2 (invisible per-model logs) and #3 (failure-coded summary) hid the actual operation from the operator while #1 silently destroyed inference state. Without bug #2, the operator would have seen 305 `"already exists, skipping"` lines and immediately known the run was a no-op; without bug #3, the orchestrator would have correctly described an up-to-date state instead of flagging "0/51 succeeded". The data loss in #1 only became visible after the operator asked the auditor to investigate "the training bug".
+
+**Fix applied (2026-05-28, commit pending).** Three coordinated changes in `dashbox_ml/training/{city_trainer.py, orchestrator.py}` + regression tests:
+
+1. **`CityTrainer.train_all` merges with prior registry.**
+   - New `_load_existing_registry()` helper reads `self.registry_path` (now a `@property` for de-duplication) and tolerates missing/non-dict/corrupt files (warn + treat as empty).
+   - Loop now appends to `new_entries: Dict[str, Dict]` instead of `registry: Dict[str, Dict]`.
+   - After the loop, `merged = dict(prior_registry); merged.update(new_entries)` — entries for models that the run skipped are preserved verbatim from the prior file; entries for models the run actually trained are overwritten with fresh metadata.
+   - Write is now gated: `if new_entries or not self.registry_path.exists(): self._write_registry(merged)` — a pure no-op never touches the file (mtime preserved).
+   - Return value changed from `merged` to `new_entries` (NEWLY-trained only). This is what the orchestrator needs for accurate per-city reporting. Backward-compatible with existing tests: the only test that asserted on the return shape was `test_city_trainer_force_retrain`'s `assert len(reg2) == 0`, which still holds on a skip-all run.
+
+2. **`CityTrainer` exposes outcome trackers.**
+   - Three new instance attrs reset every `train_all`: `skipped_existing: List[str]`, `skipped_insufficient: List[Dict]`, `failed: List[Dict]`.
+   - `_train_single` appends to the appropriate tracker before returning `None`:
+     - `skipped_existing.append(model_key)` for the `model_path.exists() and not force` branch.
+     - `skipped_insufficient.append({"model_key", "reason", "n_days" | "n_rows"})` for the `<15 days` (m3) and `<50 valid rows` branches.
+     - `failed.append({"model_key", "error"})` for the exception branch.
+   - These are read by `_train_city_worker` after `trainer.train_all()` returns, and shipped back to the orchestrator as a structured outcome.
+
+3. **`_train_city_worker` configures logging + returns structured outcome.**
+   - Top of the worker: `if not logging.getLogger().handlers: logging.basicConfig(level=INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")`. Idempotent and called inside the worker process so every spawn gets a proper handler. Operator now sees the same `[city] m1 already exists, skipping (use --force to retrain)` lines the main process logs.
+   - Return value is now `{"trained": <dict>, "skipped_existing": [...], "skipped_insufficient": [...], "failed": [...]}` instead of a bare registry dict.
+
+4. **`MultiCityOrchestrator.train_all` distinguishes outcomes.**
+   - Per-city log uses three branches:
+     - `if trained:` → INFO `"[city] Training complete: trained N, M already existed, K insufficient"` (parts list adapts to what's non-empty).
+     - `elif skipped_e and not skipped_i and not failed_m:` → INFO `"[city] All N models up to date (use --force to retrain)"` (success no-op, not a warning).
+     - `else:` → WARNING `"[city] No models trained (<reasons>)"` (genuine failure only).
+   - Terminal summary changed from `"X/N cities succeeded (Y failed)"` to `"trained=A, up_to_date=B, insufficient=C, failed=D, crashed=E"` — categorised, no ambiguity about no-op success.
+
+**Tests.**
+
+- `tests/test_training_percity.py::test_city_trainer_force_retrain` — extended to assert `trainer.skipped_existing` equals the prior registry keys on the skip-all branch.
+- `tests/test_training_percity.py::test_city_trainer_noop_preserves_registry` — **new regression test**: after the initial train, run `train_all(force=False)` and assert the on-disk JSON byte-equals the snapshot from the prior successful run. Pre-fix this fails (registry becomes `{}`); post-fix it passes.
+- `tests/test_training_percity.py::test_city_trainer_partial_train_merges_registry` — **new test**: train m1 only in pass 1, then run full config (m1/m4/m6) in pass 2; assert m1 is in `skipped_existing`, m4+m6 are newly-trained, and the on-disk registry contains all three.
+
+**Verification (2026-05-28).**
+
+- Targeted: `pytest tests/test_training_percity.py tests/test_inference_percity.py tests/test_d8_model_guard.py tests/test_d10_pipeline_smoke.py tests/test_d20_h1_integrity.py` → **57/57 passed** (8 in test_training_percity, 24 in test_inference_percity, etc.).
+- Recovery run: `python scripts/train_cities.py --force` → orchestrator summary `trained=51, up_to_date=0, insufficient=0, failed=0, crashed=0`, 305 models / 51 registries restored (avg 9.2 KB each, 472 KB total).
+- Idempotency proof: re-running without `--force` immediately after → `trained=0, up_to_date=50, insufficient=1, failed=0, crashed=0` (1 = lagos, only 2 valid YES ticks). `amsterdam/registry.json` stays at 9351 bytes, mtime preserved — the fix demonstrably no longer wipes the file.
+- Worker logs now visible: `2026-05-28 13:18:27,515 [INFO] dashbox_ml.training.city_trainer: [wuhan] m1_temp_regression already exists, skipping (use --force to retrain)` with timestamp + level prefix on every per-model decision.
+
+**Why this is the right fix (not a workaround).**
+
+- The registry-merge approach (vs. always-overwrite) is semantically correct: each entry's `trained_at` / `metrics` / `n_rows` describe a specific past training run; a no-op skip has no metadata to write, so the prior metadata is by definition the most accurate available. Merge preserves the audit trail.
+- Worker logging via in-worker `basicConfig` is the canonical Python solution for the Windows spawn-context blind spot; alternatives (QueueHandler with a listener thread, custom log forwarding) add machinery without changing semantics.
+- The orchestrator's outcome categorisation is grounded in the actual states `_train_single` can produce — not synthesised after the fact. The terminal summary uses the same five counters the per-city logs use, so the parts always sum to `len(cities)` (modulo crashes that escape the worker).
+
+**Safety contract.**
+
+- Tests guard against future regression: the byte-equality assertion in `test_city_trainer_noop_preserves_registry` is brittle by design — any future change that writes to `registry.json` on a pure no-op will fail the test loudly.
+- The `_load_existing_registry` helper does not silently delete entries: a corrupt JSON file warns and treats as empty (matching the legacy behaviour of "registry didn't exist") rather than silently degrading. Operators can recover the prior file from disk if needed before re-running.
+- The fix does NOT change `--force` behaviour: a forced retrain still produces a complete fresh registry, with all enabled-model entries replaced. Orphan entries for previously-enabled-now-disabled models are preserved (the merge logic leaves them untouched) — this is intentional: disabling a model in config should not silently delete the historical artifact from the registry.
+
+**Out-of-scope (deferred).** Adding an explicit "orphan detection" pass that flags registry entries with no corresponding `.pkl` on disk (or vice versa). The current behaviour is permissive on both sides — inference already logs a warning when it can't find a `.pkl` file referenced by the registry, and trainers don't touch entries for models not in their `enabled` config. A dedicated `python scripts/audit_registry.py` would be a clean follow-up but is not required to close D35.
+
+---
+
 
 ## Done / implemented (kept for traceability)
 
+- ✅ **D35** `CityTrainer.train_all()` no-op runs (force=False, all models already on disk) silently wiped all 51 per-city `registry.json` files to `{}`, breaking inference (which iterates the registry to discover models). Compounded by invisible worker logs on Windows spawn (`logger.info("already exists, skipping")` dropped) and a misleading `WARN: No models trained` summary that hid the no-op success. Fix: merge with prior registry (only write when there are new entries OR file is missing), `basicConfig` inside worker so per-model decisions are visible, orchestrator now distinguishes `trained / up_to_date / insufficient / failed / crashed`. New regression test asserts no-op byte-preserves on-disk registry. Restored 305 models / 51 registries via `--force` retrain.
 - ✅ **D31** Seven cities flagged as bin-layout-mixed by the initial small-sample audit resolved 2026-05-24: domain operator verified all 7 cities (helsinki, jeddah, mexico-city, qingdao, seoul, taipei, tokyo LOW) use Celsius markets; the 2-7 °C residuals are forecast/station noise + bin-label offsets, not unit mismatches. `_MEDIAN_RESIDUAL_TOL` recalibrated 2.0 → 12.0 °C; `mixed` cohort now empty; `excluded_cities: []`; mechanism retained as safety net via the lockstep test invariant.
 - ✅ **D27** Sensor-to-Settlement Calibration resolved by shifting the `m1_temp_regression` target from `label_actual_temp_c` (Open-Meteo) to `winning_bin` (Polymarket's airport-station settlement) in both `multi_trainer.py` and `city_trainer.py`; FusionEngine CDF is invariant (already in bin-space); sanity retrain on london converged (m1 `target_col=winning_bin`, test_MAE=3.03 bin, PLUMBING ONLY); 4/4 dedicated D27 tests + 45/45 regression suite green.
 - ✅ **D26** Situational Awareness and Diurnal Feature Expansion resolved by implementing standard vectorized calculations for Solar Elevation Angle, Magnus-Tetens Dew Point Depression, Implied Market Entropy, Observation Valid Recency, Climatology Z-Score lookup, Barometric Pressure Tendency (3h/6h), Forecast Revision Momentum (12h), and degree-hours Heat Accumulation, with comprehensive tests verified green.

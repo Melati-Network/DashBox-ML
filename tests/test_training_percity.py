@@ -250,13 +250,102 @@ def test_city_trainer_force_retrain():
         reg1 = trainer.train_all()
         assert len(reg1) > 0
 
-        # Without force: should skip all
+        # Without force: train_all returns only NEWLY-trained entries → 0.
         reg2 = trainer.train_all(force=False)
-        assert len(reg2) == 0, "Expected skip without force"
+        assert len(reg2) == 0, "Expected no new training without force"
+        # But the trainer should have recorded every model as skipped_existing.
+        assert set(trainer.skipped_existing) == set(reg1.keys()), (
+            "All previously-trained models should be tracked as skipped_existing"
+        )
 
         # With force: should retrain
         reg3 = trainer.train_all(force=True)
         assert len(reg3) == len(reg1), f"Expected retrain with force, got {len(reg3)}"
+
+
+def test_city_trainer_noop_preserves_registry():
+    """REGRESSION (2026-05-28): train_all(force=False) must NOT wipe the
+    registry.json when every enabled model already exists on disk.
+
+    Pre-fix, _write_registry({}) overwrote 51/51 city registries with `{}`
+    (2 bytes), breaking the inference path that iterates over registry to
+    discover models.
+    """
+    import json
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = Path(tmpdir)
+        _build_label_cache(tmpdir, "testcity", n_ticks=300)
+
+        trainer = CityTrainer(
+            city="testcity",
+            label_cache_dir=tmpdir / "labels",
+            model_dir=tmpdir / "models",
+            models_config=FAST_MODELS_CONFIG,
+            training_config=FAST_TRAINING_CONFIG,
+        )
+        reg1 = trainer.train_all()
+        registry_path = tmpdir / "models" / "testcity" / "registry.json"
+
+        # Snapshot the on-disk registry after the initial train.
+        with open(registry_path) as f:
+            on_disk_before = json.load(f)
+        assert set(on_disk_before.keys()) == set(reg1.keys())
+        assert len(on_disk_before) > 0
+
+        # Run again without force. Every model already exists.
+        trainer.train_all(force=False)
+
+        # The on-disk registry must still hold all entries from the prior run.
+        with open(registry_path) as f:
+            on_disk_after = json.load(f)
+        assert on_disk_after == on_disk_before, (
+            "no-op run wiped registry entries — see WORKLOG 2026-05-28 incident"
+        )
+
+
+def test_city_trainer_partial_train_merges_registry():
+    """If only some enabled models exist on disk, train_all should TRAIN
+    the missing ones and MERGE results with the prior registry — not
+    replace it.
+    """
+    import json
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = Path(tmpdir)
+        _build_label_cache(tmpdir, "testcity", n_ticks=300)
+
+        # First pass: train only m1.
+        cfg_subset = {**FAST_MODELS_CONFIG, "enabled": {"m1_temp_regression": True}}
+        t1 = CityTrainer(
+            city="testcity",
+            label_cache_dir=tmpdir / "labels",
+            model_dir=tmpdir / "models",
+            models_config=cfg_subset,
+            training_config=FAST_TRAINING_CONFIG,
+        )
+        reg_a = t1.train_all()
+        assert set(reg_a.keys()) == {"m1_temp_regression"}
+
+        # Second pass: full config (m1 + m4 + m6). m1 should skip
+        # (file exists), m4 and m6 should train, registry should merge.
+        t2 = CityTrainer(
+            city="testcity",
+            label_cache_dir=tmpdir / "labels",
+            model_dir=tmpdir / "models",
+            models_config=FAST_MODELS_CONFIG,
+            training_config=FAST_TRAINING_CONFIG,
+        )
+        new_entries = t2.train_all()
+        assert "m1_temp_regression" in t2.skipped_existing
+        assert set(new_entries.keys()) == {"m4_prob_positive", "m6_is_winning"}
+
+        registry_path = tmpdir / "models" / "testcity" / "registry.json"
+        with open(registry_path) as f:
+            on_disk = json.load(f)
+        assert set(on_disk.keys()) == {
+            "m1_temp_regression", "m4_prob_positive", "m6_is_winning",
+        }, f"Merged registry missing entries: got {list(on_disk.keys())}"
 
 
 def test_city_trainer_skip_insufficient_rows():

@@ -30,7 +30,26 @@ def _train_city_worker(
     training_config: Dict,
     force: bool = False,
 ) -> Dict:
-    """Worker function for process pool. Must be top-level for pickleability."""
+    """Worker function for process pool. Must be top-level for pickleability.
+
+    Returns a structured outcome so the orchestrator can distinguish:
+      * trained: dict of newly-trained model registry entries
+      * skipped_existing: model files on disk (success no-op)
+      * skipped_insufficient: not enough data to train
+      * failed: training raised
+
+    Also (re)configures logging at INFO level. On Windows ProcessPoolExecutor
+    uses 'spawn', so workers start in a fresh interpreter and inherit no
+    handlers from the parent — without this call, every `logger.info(...)`
+    from CityTrainer (e.g. "already exists, skipping") was silently dropped.
+    """
+    import logging as _logging
+    if not _logging.getLogger().handlers:
+        _logging.basicConfig(
+            level=_logging.INFO,
+            format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        )
+
     trainer = CityTrainer(
         city=city,
         label_cache_dir=label_cache_dir,
@@ -38,7 +57,13 @@ def _train_city_worker(
         models_config=models_config,
         training_config=training_config,
     )
-    return trainer.train_all(force=force)
+    trained = trainer.train_all(force=force)
+    return {
+        "trained": trained,
+        "skipped_existing": list(trainer.skipped_existing),
+        "skipped_insufficient": list(trainer.skipped_insufficient),
+        "failed": list(trainer.failed),
+    }
 
 
 class MultiCityOrchestrator:
@@ -72,7 +97,13 @@ class MultiCityOrchestrator:
         cities: Optional[List[str]] = None,
         force: bool = False,
     ) -> Dict[str, Dict]:
-        """Train all cities. Returns aggregated registry."""
+        """Train all cities. Returns NEWLY-TRAINED entries per city.
+
+        Cities whose models were all up-to-date (force=False, all models on
+        disk) are NOT in the returned dict — but they ARE counted in the
+        terminal summary as `up_to_date`. This distinction matters because
+        a no-op run (everything already trained) is success, not failure.
+        """
         if cities is None:
             cities = self._discover_cities()
 
@@ -83,8 +114,11 @@ class MultiCityOrchestrator:
         cities = sorted(cities)  # deterministic order
         logger.info(f"Training {len(cities)} cities with {self.max_workers} workers")
 
-        results = {}
-        failed = []
+        results: Dict[str, Dict] = {}
+        up_to_date: List[str] = []
+        insufficient: List[str] = []
+        partial_or_failed: List[str] = []
+        crashed: List[str] = []
 
         # RAM guard: if available RAM < threshold, wait
         self._wait_for_ram()
@@ -107,23 +141,59 @@ class MultiCityOrchestrator:
             for future in as_completed(futures):
                 city = futures[future]
                 try:
-                    registry = future.result()
-                    if registry:
-                        results[city] = registry
-                        logger.info(f"[{city}] Training complete ({len(registry)} models)")
+                    outcome = future.result()
+                    trained = outcome.get("trained", {})
+                    skipped_e = outcome.get("skipped_existing", [])
+                    skipped_i = outcome.get("skipped_insufficient", [])
+                    failed_m = outcome.get("failed", [])
+
+                    if trained:
+                        results[city] = trained
+                        parts = [f"trained {len(trained)}"]
+                        if skipped_e:
+                            parts.append(f"{len(skipped_e)} already existed")
+                        if skipped_i:
+                            parts.append(f"{len(skipped_i)} insufficient")
+                        if failed_m:
+                            parts.append(f"{len(failed_m)} failed")
+                            partial_or_failed.append(city)
+                        logger.info(f"[{city}] Training complete: {', '.join(parts)}")
+                    elif skipped_e and not skipped_i and not failed_m:
+                        up_to_date.append(city)
+                        logger.info(
+                            f"[{city}] All {len(skipped_e)} models up to date "
+                            f"(use --force to retrain)"
+                        )
                     else:
-                        logger.warning(f"[{city}] No models trained")
+                        # Genuine non-success: no new training and there's a
+                        # data or training error to surface.
+                        reasons = []
+                        if skipped_i:
+                            reasons.append(f"{len(skipped_i)} insufficient")
+                        if failed_m:
+                            reasons.append(f"{len(failed_m)} failed")
+                        if not reasons:
+                            reasons.append("unknown (no labels?)")
+                        logger.warning(
+                            f"[{city}] No models trained ({', '.join(reasons)})"
+                        )
+                        if skipped_i:
+                            insufficient.append(city)
+                        if failed_m:
+                            partial_or_failed.append(city)
                 except Exception as e:
-                    logger.error(f"[{city}] Training failed: {e}")
-                    failed.append(city)
+                    logger.error(f"[{city}] Training crashed: {e}")
+                    crashed.append(city)
 
         elapsed = time.time() - start
         logger.info(
-            f"Training complete: {len(results)}/{len(cities)} cities succeeded "
-            f"({len(failed)} failed) in {elapsed:.1f}s"
+            f"Training complete in {elapsed:.1f}s: "
+            f"trained={len(results)}, up_to_date={len(up_to_date)}, "
+            f"insufficient={len(insufficient)}, "
+            f"failed={len(partial_or_failed)}, crashed={len(crashed)}"
         )
-        if failed:
-            logger.warning(f"Failed cities: {failed}")
+        if crashed:
+            logger.warning(f"Crashed cities: {crashed}")
 
         return results
 

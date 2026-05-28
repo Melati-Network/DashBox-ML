@@ -93,13 +93,33 @@ class CityTrainer:
         self.model_dir = Path(model_dir) / city
         self.models_config = models_config
         self.training_config = training_config
+        # Per-run outcome trackers — read by orchestrator for accurate reporting.
+        # Reset on every train_all() call.
+        self.skipped_existing: List[str] = []
+        self.skipped_insufficient: List[Dict] = []
+        self.failed: List[Dict] = []
 
     @property
     def label_cache_path(self) -> Path:
         return self.label_cache_dir / f"{self.city}_labels.parquet"
 
+    @property
+    def registry_path(self) -> Path:
+        return self.model_dir / "registry.json"
+
     def train_all(self, force: bool = False) -> Dict[str, Dict]:
-        """Train all enabled models for this city. Returns registry dict."""
+        """Train all enabled models for this city.
+
+        Returns dict of NEWLY-TRAINED entries only (model_key -> metadata).
+        The on-disk registry.json is merged with prior entries — a no-op run
+        (force=False, all models already exist) leaves the file untouched,
+        preserving metadata that inference/diagnostics depend on.
+        """
+        # Reset outcome trackers
+        self.skipped_existing = []
+        self.skipped_insufficient = []
+        self.failed = []
+
         df = self._load_labels()
         if df.empty:
             logger.warning(f"[{self.city}] No label data found")
@@ -112,16 +132,50 @@ class CityTrainer:
         enabled = self._get_enabled_models()
         logger.info(f"[{self.city}] Training {len(enabled)} models: {enabled}")
 
-        registry = {}
+        # Load prior registry so a partial run merges instead of clobbering.
+        # The 2026-05-28 incident: running train_cities.py without --force
+        # silently wiped 51/51 registry.json files to {} — inference path
+        # depends on registry to discover models. NEVER overwrite without
+        # new entries to write.
+        prior_registry = self._load_existing_registry()
+
+        new_entries: Dict[str, Dict] = {}
         for model_key in enabled:
             model_cfg = self.models_config.get(model_key, {})
             result = self._train_single(model_key, model_cfg, df, force=force)
             if result:
-                registry[model_key] = result
+                new_entries[model_key] = result
 
-        # Write per-city registry
-        self._write_registry(registry)
-        return registry
+        # Merge: prior entries survive; new entries overwrite same-key.
+        merged = dict(prior_registry)
+        merged.update(new_entries)
+
+        # Write only when something actually changed OR the file doesn't
+        # exist yet. Avoids touching mtime on pure no-op runs.
+        if new_entries or not self.registry_path.exists():
+            self._write_registry(merged)
+
+        return new_entries
+
+    def _load_existing_registry(self) -> Dict[str, Dict]:
+        """Load prior registry.json, tolerant of missing/corrupt files."""
+        if not self.registry_path.exists():
+            return {}
+        try:
+            with open(self.registry_path, "r") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+            logger.warning(
+                f"[{self.city}] registry.json is not a dict ({type(data).__name__}); "
+                f"treating as empty"
+            )
+            return {}
+        except Exception as e:
+            logger.warning(
+                f"[{self.city}] failed to load registry.json: {e}; treating as empty"
+            )
+            return {}
 
     def _load_labels(self) -> pd.DataFrame:
         """Load label cache for this city."""
@@ -143,16 +197,25 @@ class CityTrainer:
         df: pd.DataFrame,
         force: bool = False,
     ) -> Optional[Dict]:
-        """Train a single model. Returns registry entry dict or None."""
+        """Train a single model. Returns registry entry dict or None.
+
+        Outcome categories (recorded on instance trackers for orchestrator
+        reporting):
+          - skipped_existing: model file on disk + force=False
+          - skipped_insufficient: <15 days for m3, or <50 valid rows
+          - failed: exception during training
+        """
         model_name = model_cfg.get("model_name", model_key)
         model_path = self.model_dir / f"{model_name}.pkl"
 
         if not force and model_path.exists():
             logger.info(f"[{self.city}] {model_key} already exists, skipping (use --force to retrain)")
+            self.skipped_existing.append(model_key)
             return None
 
         trainer = _create_trainer(model_key, model_cfg, seed=self.training_config.get("seed", 42))
         if trainer is None:
+            self.failed.append({"model_key": model_key, "error": "no trainer mapping"})
             return None
 
         valid_df = df[df[trainer.target_col].notna()].copy()
@@ -163,10 +226,16 @@ class CityTrainer:
         # Guard: skip return models if < 15 days
         if model_key == "m3_return_2h" and n_days < 15:
             logger.warning(f"[{self.city}] Skipping {model_key}: only {n_days} days (< 15)")
+            self.skipped_insufficient.append({
+                "model_key": model_key, "reason": "days", "n_days": n_days,
+            })
             return None
 
         if len(valid_df) < 50:
             logger.warning(f"[{self.city}] Skipping {model_key}: only {len(valid_df)} valid rows")
+            self.skipped_insufficient.append({
+                "model_key": model_key, "reason": "rows", "n_rows": len(valid_df),
+            })
             return None
 
         logger.info(f"[{self.city}] Training {model_key}: {model_name}")
@@ -218,12 +287,12 @@ class CityTrainer:
 
         except Exception as e:
             logger.error(f"[{self.city}] Failed to train {model_key}: {e}")
+            self.failed.append({"model_key": model_key, "error": str(e)})
             return None
 
     def _write_registry(self, registry: Dict) -> None:
         """Write per-city registry.json."""
         self.model_dir.mkdir(parents=True, exist_ok=True)
-        registry_path = self.model_dir / "registry.json"
-        with open(registry_path, "w") as f:
+        with open(self.registry_path, "w") as f:
             json.dump(registry, f, indent=2, default=str)
-        logger.info(f"[{self.city}] Registry saved to {registry_path}")
+        logger.info(f"[{self.city}] Registry saved to {self.registry_path}")
