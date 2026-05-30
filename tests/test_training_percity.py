@@ -69,6 +69,13 @@ FAST_TRAINING_CONFIG = {
     "cv_strategy": "time_split",
     "time_split_ratio": 0.7,
     "seed": 42,
+    # D39: the shared synthetic fixture (_make_rich_city_db) has a SINGLE
+    # market (one condition_id / target_date). A group-disjoint split needs
+    # >= 2 markets, so these mechanics tests disable it (production cities
+    # have ~13 markets and DO split). The D39 group-split plumbing itself is
+    # verified directly in test_create_trainer_sets_firewall_and_group_split;
+    # the price firewall (orthogonal to the split) stays ON here.
+    "group_split": False,
 }
 
 
@@ -86,6 +93,72 @@ def _build_label_cache(tmpdir: Path, city: str, n_ticks: int = 100) -> Path:
     CityLabelGenerator(city, duckdb_dir / f"{city}.duckdb", feature_dir, label_dir, registry_dir).run()
 
     return label_dir / f"{city}_labels.parquet"
+
+
+def test_create_trainer_sets_firewall_and_group_split():
+    """D39 regression: the per-city `_create_trainer` MUST pass
+    `price_exogenous` (outcome models) and `group_cols` (disjoint split),
+    mirroring multi_trainer.py. Pre-fix both were silently dropped because
+    the function never received `training_config`."""
+    from dashbox_ml.training.city_trainer import _create_trainer
+
+    # Default config (group_split defaults ON) — outcome models firewalled.
+    cfg_on = {"seed": 42}
+    t_m1 = _create_trainer(
+        "m1_temp_regression", FAST_MODELS_CONFIG["m1_temp_regression"], cfg_on)
+    assert t_m1.price_exogenous is True
+    assert t_m1.group_cols == ["city", "target_date"]
+    t_m6 = _create_trainer(
+        "m6_is_winning", FAST_MODELS_CONFIG["m6_is_winning"], cfg_on)
+    assert t_m6.price_exogenous is True
+    # return model → price is a legitimate input (firewall OFF)
+    t_m4 = _create_trainer(
+        "m4_prob_positive", FAST_MODELS_CONFIG["m4_prob_positive"], cfg_on)
+    assert t_m4.price_exogenous is False
+    assert t_m4.group_cols == ["city", "target_date"]
+    # group_split=False disables grouping (bare timestamp split)
+    t_off = _create_trainer(
+        "m1_temp_regression", FAST_MODELS_CONFIG["m1_temp_regression"],
+        {"seed": 42, "group_split": False})
+    assert t_off.group_cols is None
+
+
+def test_percity_price_firewall_end_to_end():
+    """D39 regression: trained OUTCOME models (m1/m6) must carry ZERO
+    contract_price columns; the RETURN model (m4) may keep them. Pre-fix
+    every per-city model trained with price_exogenous=False, so mid_price/
+    spread/market_implied_entropy/... leaked into the model_prob spine."""
+    import pickle
+    from dashbox_ml.training.feature_policy import PRICE_FEATURE_COLS
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = Path(tmpdir)
+        _build_label_cache(tmpdir, "testcity", n_ticks=300)
+        CityTrainer(
+            city="testcity",
+            label_cache_dir=tmpdir / "labels",
+            model_dir=tmpdir / "models",
+            models_config=FAST_MODELS_CONFIG,
+            training_config=FAST_TRAINING_CONFIG,
+        ).train_all()
+        mdir = tmpdir / "models" / "testcity"
+
+        def feats(name):
+            with open(mdir / f"{name}.pkl", "rb") as f:
+                return set(pickle.load(f).feature_name())
+
+        # m1 (outcome) always trains in this fixture
+        m1f = feats("m1_temp_regression")
+        assert not (m1f & PRICE_FEATURE_COLS), \
+            f"price leak in m1: {sorted(m1f & PRICE_FEATURE_COLS)}"
+        if (mdir / "m6_is_winning.pkl").exists():
+            m6f = feats("m6_is_winning")
+            assert not (m6f & PRICE_FEATURE_COLS), \
+                f"price leak in m6: {sorted(m6f & PRICE_FEATURE_COLS)}"
+        # m4 (return) keeps price features — that is its legitimate input
+        m4f = feats("m4_prob_positive")
+        assert (m4f & PRICE_FEATURE_COLS), \
+            "m4 (return model) should retain contract_price features"
 
 
 def test_city_trainer_smoke():

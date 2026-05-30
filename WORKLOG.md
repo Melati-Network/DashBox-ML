@@ -1,5 +1,71 @@
 # DashBox-ML Worklog
 
+## 2026-05-30: 🛑 D39 (CRITICAL) — per-city CityTrainer bypassed price firewall + group-disjoint split
+
+**By:** AI Auditor → Developer (Claude Opus 4.8 / Claude Code), found while
+auditing a fresh full retrain (51 cities) that rifo.piuter@gmail.com ran on the
+new database. Roles split as instructed: documented as auditor (D39 in
+DEVELOPER_DEBT + PLAN), fixed as developer (this entry + code + tests).
+
+### Finding (D39, CRITICAL)
+
+Post-retrain registry showed `num_features = 89` for EVERY model. If the D4
+firewall worked, outcome models (m1/m6/m7 — which ban the whole `contract_price`
+group) would carry ~22 fewer features than the return models. Direct booster
+inspection confirmed the leak: m1/m6/m7 contained `mid_price`, `spread`,
+`market_implied_vol`, `volume_proxy`, `market_implied_entropy`, … — the
+contract's own price feeding the `model_prob` spine (circular
+`gross_edge = model_prob − market_prob`).
+
+**Root cause:** `dashbox_ml/training/city_trainer.py::_create_trainer` had
+signature `(model_key, model_cfg, seed=42)` and never received
+`training_config`, so it could not pass `group_cols` or `price_exogenous`;
+`Trainer` defaulted to `group_cols=None` (no group-disjoint split → market-
+constant labels leak across a bare timestamp split) and `price_exogenous=False`
+(no price firewall). The global `multi_trainer.py:78-101` does this correctly;
+the per-city Phase-4 refactor dropped the wiring. This also made the D37/D38
+fixes partly moot in the per-city path (the `contract_price` group was never
+banned there).
+
+**Empirical impact (2026-05-30 retrain, pre-fix):** modest now, real and
+growing — m1 sent only ~0.1% of gain-importance to price features (dominated by
+`obs_pressure`/`bin`/`fc_ecmwf_peak`), but 15/50 cities had a price feature in
+m1's top-10; m6/m7 AUCs (0.73/0.70) are not trustworthy until the group split is
+enforced.
+
+### Changes (files)
+
+- `dashbox_ml/training/city_trainer.py` — `_create_trainer(model_key, model_cfg,
+  training_config)` now mirrors `multi_trainer.py`: passes
+  `group_cols=(group_cols if group_split else None)`,
+  `price_exogenous=(model_key in pe_models)`, `market_corr_warn`. Call site
+  passes `self.training_config`. Added `PRICE_EXOGENOUS_MODELS` import.
+- `tests/test_training_percity.py` — 2 new regression tests
+  (`test_create_trainer_sets_firewall_and_group_split`,
+  `test_percity_price_firewall_end_to_end`); `FAST_TRAINING_CONFIG` sets
+  `group_split: False` because the shared synthetic fixture has a single market
+  (a group-disjoint split correctly refuses 1-market data — production cities
+  have ~13 markets and DO split).
+- `docs/DEVELOPER_DEBT.md`, `docs/DEVELOPER_DEBT_PLAN.md` — D39 entry + Phase-1
+  row + Done bullet.
+
+### Verification
+
+- `pytest tests/test_training_percity.py` → **10/10 passed** (incl. 2 new D39
+  tests). Full suite → **489 passed** (0 failed, ~148 s).
+- Confirmed pre-fix the firewall test fails (m1 carries `mid_price` & co.);
+  post-fix m1/m6 carry ZERO `contract_price` columns, m4 retains them.
+
+### Debt / Status
+
+- **D39 RESOLVED** (code + 2 regression tests). **Operator action REQUIRED:**
+  re-retrain `--force` — the 2026-05-30 models are leaky (price-circular outcome
+  models + non-disjoint split). Expect outcome models to drop to ~67 features and
+  m6/m7 AUCs to settle lower (honest). Any EEE `gross_edge` evaluation is
+  meaningless until this re-retrain lands.
+- **D37/D38** now actually effective in the per-city path (the firewall they
+  depend on finally engages).
+
 ## 2026-05-30: 🛑 D37 (CRITICAL) + D38 — end-to-end audit: inference column-order scramble + firewall leak
 
 **By:** AI Auditor → Developer (Claude Opus 4.8 / Claude Code), full end-to-end
@@ -53,11 +119,16 @@ operator to verify.
 - **D37 RESOLVED** (CRITICAL, code + regression test). Action for operator: re-run
   inference — no retrain needed, existing models were always correct.
 - **D38 RESOLVED** (firewall policy + test). Takes effect on next (re)train.
-- **Flagged, not changed:** `forecast_hourly` join uses `EXTRACT(HOUR FROM
-  t.timestamp)` (UTC) = `fh.hour`. If the VPS collector writes `hour` in local time,
-  the `fc_hourly_*` features join the wrong hour (noisy, not leaky, not a crash).
-  Verify the collector's hour convention before touching the join — left untouched
-  deliberately.
+- **RESOLVED-CLEAN (2026-05-30, collector-repo audit):** the `forecast_hourly`
+  join `EXTRACT(HOUR FROM t.timestamp)` (UTC) = `fh.hour` was verified end-to-end
+  against the collector repo (`d:\dashbox`) and is **CORRECT — NOT a bug**. The
+  collector queries Open-Meteo with `&timezone=UTC` (`adapters/forecast_adapter.py:83`),
+  stores `hour_utc = dt_utc.hour` (line 170), and writes it verbatim to the `hour`
+  column (`collector.py:765`). Both producer (collector) and consumer (ML) use the
+  UTC hour, so the join matches. The local-timezone is used only to FILTER hourly
+  rows to the market's local settlement day (`forecast_adapter.py:168`) while the
+  hour VALUE stays UTC — a deliberate, correct split. No DST issue (UTC hour is
+  DST-invariant). No code change needed on either side.
 
 ### Process note
 

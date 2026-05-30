@@ -15,6 +15,7 @@ from typing import Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from dashbox_ml.training.feature_policy import PRICE_EXOGENOUS_MODELS
 from dashbox_ml.training.trainer import Trainer
 
 logger = logging.getLogger(__name__)
@@ -48,8 +49,31 @@ MODEL_TYPE_MAP = {
 }
 
 
-def _create_trainer(model_key: str, model_cfg: Dict, seed: int = 42) -> Optional[Trainer]:
-    """Create a Trainer for a model key."""
+def _create_trainer(
+    model_key: str, model_cfg: Dict, training_config: Optional[Dict] = None
+) -> Optional[Trainer]:
+    """Create a Trainer for a model key.
+
+    D39 (2026-05-30): the per-city path MUST pass the same firewall +
+    split contract as the global ``multi_trainer.py``. Two protections
+    were silently dropped when ``CityTrainer`` was introduced (the
+    function did not even receive ``training_config``):
+
+    * ``group_cols`` — group-DISJOINT split. Market-constant labels
+      (winning_bin / is_winning / is_impossible) leak across a bare
+      timestamp split (a market straddling the cut is seen on both
+      sides), inflating m1/m6/m7 metrics.
+    * ``price_exogenous`` — the price-feature firewall. Outcome /
+      model_prob models (m1/m6/m7) must NOT consume the contract's own
+      price (mid_price/spread/…); doing so makes
+      ``gross_edge = model_prob - market_prob`` circular (EEE doc
+      785-797 / D4). Before this fix every per-city model trained with
+      ``price_exogenous=False``, so the entire ``contract_price`` group
+      reached the outcome models.
+
+    Mirrors ``multi_trainer.py`` exactly so the two paths can never drift.
+    """
+    training_config = training_config or {}
     target_col = TARGET_MAP.get(model_key)
     if not target_col:
         logger.warning(f"No target mapping for {model_key}")
@@ -68,12 +92,23 @@ def _create_trainer(model_key: str, model_cfg: Dict, seed: int = 42) -> Optional
 
     model_name = model_cfg.get("model_name", model_key)
 
+    # D39: group-disjoint split + price-feature firewall (config-driven,
+    # identical to multi_trainer.py:78-101).
+    group_split = training_config.get("group_split", True)
+    group_cols = training_config.get(
+        "group_split_cols", ["city", "target_date"])
+    pe_models = training_config.get(
+        "price_exogenous_models", sorted(PRICE_EXOGENOUS_MODELS))
+
     return Trainer(
         model_name=model_name,
         target_col=target_col,
         model_type=model_type,
         params=params,
-        seed=seed,
+        seed=training_config.get("seed", 42),
+        group_cols=(group_cols if group_split else None),
+        price_exogenous=(model_key in pe_models),
+        market_corr_warn=training_config.get("market_corr_warn", 0.90),
     )
 
 
@@ -213,7 +248,7 @@ class CityTrainer:
             self.skipped_existing.append(model_key)
             return None
 
-        trainer = _create_trainer(model_key, model_cfg, seed=self.training_config.get("seed", 42))
+        trainer = _create_trainer(model_key, model_cfg, self.training_config)
         if trainer is None:
             self.failed.append({"model_key": model_key, "error": "no trainer mapping"})
             return None

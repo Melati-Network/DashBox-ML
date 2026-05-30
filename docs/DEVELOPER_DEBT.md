@@ -2123,8 +2123,51 @@ Every *other* price column (`mid_price`, `spread`, `best_bid`, `volume_proxy`, `
 ---
 
 
+## D39 — `CityTrainer` (per-city, active path) silently bypassed BOTH the price firewall and the group-disjoint split 🟢 RESOLVED (2026-05-30)
+
+**Severity: CRITICAL.** The active per-city training path trained every model — including the price-exogenous outcome models m1/m6/m7 — with `price_exogenous=False` and `group_cols=None`. The D4 firewall and the group-disjoint split (the two protections the entire training audit of 2026-05-17 established) were never applied. Surfaced when auditing a fresh full retrain (51 cities, 2026-05-30).
+
+**How it surfaced.** Post-retrain registry check showed `num_features = 89` for *every* model. If the firewall worked, the outcome models (which ban the whole `contract_price` group) would carry ~22 fewer features than the return models. Direct inspection of the saved boosters confirmed the leak:
+
+```text
+m1_temp_regression  nfeat=89  has market_implied_entropy=True  price_leak=[mid_price, spread, spread_pct,
+                                depth_imbalance, book_imbalance, market_implied_vol, volume_proxy, market_implied_entropy]
+m6_is_winning       nfeat=89  (same price columns present)
+m7_is_impossible    nfeat=89  (same price columns present)
+```
+
+The outcome spine of EEE was consuming the contract's own price.
+
+**Root cause.** `dashbox_ml/training/city_trainer.py::_create_trainer` was a module-level helper with signature `(model_key, model_cfg, seed=42)` — it **never received `training_config`**, so it could not pass `group_cols` or `price_exogenous` and `Trainer` fell back to its defaults (`group_cols=None`, `price_exogenous=False`). The global path `multi_trainer.py:78-101` does this correctly (reads `group_split`, `group_split_cols`, `price_exogenous_models` from config and passes them). When `CityTrainer` was introduced in the Phase-4 per-city refactor, that wiring was dropped.
+
+**Two leaks, both active:**
+
+1. **Price firewall bypassed** (`price_exogenous=False` for ALL models). m1/m6/m7 form `model_prob`; feeding them the contract price makes `gross_edge = model_prob − market_prob` circular (EEE doc 785-797 / D4). This also made the D37/D38 fixes partly moot in the per-city path (the `contract_price` group was never banned, so adding `market_implied_entropy` to it had no effect here).
+2. **Group-disjoint split bypassed** (`group_cols=None`). Market-constant labels (winning_bin / is_winning / is_impossible) leak across a bare timestamp split — a market straddling the cut is seen on both sides — inflating m1/m6/m7 metrics.
+
+**Empirical impact (measured on the 2026-05-30 retrain, BEFORE the fix).** Modest at current data maturity but a genuine correctness violation that grows with data and as price becomes informative:
+- m1 sent only **~0.1%** of gain-importance to price features on average (m1 is dominated by `obs_pressure`, `bin`, `fc_ecmwf_peak`); but **15/50** cities had a price feature in m1's top-10.
+- The group leak is bounded by the 1-2 markets straddling each city's single 70/30 split boundary at ~13 days of data, but is unbounded in principle and invalidates the AUCs (m6 0.73 / m7 0.70) as honest numbers.
+
+**Fix applied (2026-05-30).** `_create_trainer(model_key, model_cfg, training_config)` now mirrors `multi_trainer.py` exactly: reads `group_split` / `group_split_cols` / `price_exogenous_models` / `market_corr_warn` and passes `group_cols=(group_cols if group_split else None)`, `price_exogenous=(model_key in pe_models)`, `market_corr_warn`. Call site updated to pass `self.training_config`. Added `from dashbox_ml.training.feature_policy import PRICE_EXOGENOUS_MODELS`.
+
+**Why it was not caught.** `tests/test_training_percity.py` only checked that `LEAK_COLS` (winning_bin / actual_temp) were absent — and those are banned for *every* model (`post_resolution_truth`) regardless of `price_exogenous`, so the tests stayed green while the `contract_price` group leaked through.
+
+**Tests added.**
+- `test_create_trainer_sets_firewall_and_group_split` — asserts `_create_trainer` sets `price_exogenous=True` for m1/m6, `False` for m4, `group_cols=["city","target_date"]` by default, and `None` when `group_split=False`.
+- `test_percity_price_firewall_end_to_end` — trains the per-city pipeline and asserts the saved m1/m6 boosters carry ZERO `contract_price` columns while m4 retains them. Pre-fix this fails (price columns present in m1).
+- Note: the shared synthetic fixture `_make_rich_city_db` has a SINGLE market, so the group-disjoint split correctly raises *"only 1 market group(s) — cannot make a leak-free split"*. The existing mechanics tests set `group_split: False` in `FAST_TRAINING_CONFIG` (single-market data can't split disjointly); production cities (~13 markets) split normally.
+
+**Verification (2026-05-30).** `pytest tests/test_training_percity.py` → **10/10 passed** (incl. the 2 new D39 tests). Full suite → see WORKLOG.
+
+**Operator action required.** The 2026-05-30 retrain produced LEAKY models (price-circular outcome models + non-disjoint split). **Re-retrain with `--force`** to regenerate honest models. Expect the outcome models to drop to ~67 features (the `contract_price` group removed) and the m6/m7 AUCs to settle to lower, trustworthy values once the group-disjoint split is enforced. Any EEE edge evaluation (`gross_edge`) is meaningless until this re-retrain lands.
+
+---
+
+
 ## Done / implemented (kept for traceability)
 
+- ✅ **D39** **CRITICAL** — the active per-city `CityTrainer` silently bypassed BOTH the price firewall and the group-disjoint split: `_create_trainer` never received `training_config`, so every model (incl. the price-exogenous outcome spine m1/m6/m7) trained with `price_exogenous=False` + `group_cols=None`. Outcome models consumed the contract's own price (circular `gross_edge`) and market-constant labels leaked across a bare timestamp split. Fix: `_create_trainer` now mirrors `multi_trainer.py` (reads `group_split`/`group_split_cols`/`price_exogenous_models` and passes `group_cols` + `price_exogenous`). Two regression tests added. **Operator must re-retrain `--force`** — the 2026-05-30 models are leaky. (2026-05-30 audit)
 - ✅ **D38** `market_implied_entropy` (a D26 mid-price-derived feature) was missing from the D4 `contract_price` firewall denylist and leaked into the price-exogenous outcome models m1/m6/m7, partially circularising `gross_edge = model_prob − market_prob`. Fix: added the column to `FEATURE_GROUPS["contract_price"]`; the centralised tripwire now excludes it for outcome models while keeping it for return models (m3/m4/m5/m8). Takes effect on next retrain. Membership snapshot test updated. (2026-05-30 audit)
 - ✅ **D37** **CRITICAL** — per-city inference (`city_engine.py`, `multi_model.py`) reconstructed each model's feature list from the importance-sorted `*_feature_importance.csv`, a different column order than training; LightGBM 4.6 predicts positionally (does NOT realign by name), so every per-city prediction across 51 cities × 8 models was silently scrambled (verified: ±12.66 vs ground truth). The two inference paths agreed with each other (both buggy) so the comparison test never caught it; the legacy `engine.py` used `feature_name()` correctly. Fix: derive features from `model.feature_name()` in both paths (CSV fallback only). No retrain needed — existing artifacts were always correct; re-run inference. New regression test pins inference output to `booster.predict(df[feature_name()])` ground truth. (2026-05-30 audit)
 - ✅ **D36** post-D35 VPS-state audit (2026-05-29) surfaced two operator-visible metric anomalies — mexico-city's 6.8 % label yield (vs 24-33 % cluster) and São Paulo's 2 h 38 min feature lag (vs 0-65 s for Asian/European cities) — and traced both to **correct behaviour of the D33 canonical-quote-row filter**: a single-bin level-event storm (mexico-city bin 18, 2026-05-25, 23k events from a market-maker bot) and post-resolution single-side / penny-bid partials on early-resolving markets respectively. No code change required; entry exists so future operators can match the symptom and skip the phantom-bug investigation. Optional monitoring tweaks (canonical-only yield denominator, `resolution_lag_minutes` registry field) noted for later.
