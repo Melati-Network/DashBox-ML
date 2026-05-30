@@ -56,12 +56,23 @@ class MultiModelInference:
                     with open(le_path, "rb") as f:
                         le = pickle.load(f)
 
-                # Read features from feature importance CSV
+                # Features — MUST be in the model's TRAINING column order.
+                # LightGBM predicts POSITIONALLY (it does NOT realign a
+                # DataFrame's columns by name), so the model's own
+                # feature_name() is authoritative. The *_feature_importance.csv
+                # is sorted by importance — a DIFFERENT order — and feeding
+                # columns in that order silently scrambles every prediction.
+                # Mirror the legacy InferenceEngine (inference/engine.py:61).
                 features = []
-                fi_path = pkl_path.parent / f"{name}_feature_importance.csv"
-                if fi_path.exists():
-                    fi_df = pd.read_csv(fi_path)
-                    features = fi_df["feature"].tolist()
+                try:
+                    features = list(model_obj.feature_name())
+                except Exception:
+                    features = []
+                if not features:
+                    fi_path = pkl_path.parent / f"{name}_feature_importance.csv"
+                    if fi_path.exists():
+                        fi_df = pd.read_csv(fi_path)
+                        features = fi_df["feature"].tolist()
 
                 # Load imputation values for inference consistency
                 imputation = {}

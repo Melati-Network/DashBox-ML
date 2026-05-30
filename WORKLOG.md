@@ -1,5 +1,71 @@
 # DashBox-ML Worklog
 
+## 2026-05-30: 🛑 D37 (CRITICAL) + D38 — end-to-end audit: inference column-order scramble + firewall leak
+
+**By:** AI Auditor → Developer (Claude Opus 4.8 / Claude Code), full end-to-end
+codebase audit requested by rifo.piuter@gmail.com ("audit end to end ... pastikan
+tidak ada bug atau kecacatan logika"). DB currently ~10 days; VPS collector still
+running 24/7. Two real bugs found and fixed; one data-quality item flagged for the
+operator to verify.
+
+### Findings
+
+1. **D37 — CRITICAL — every per-city inference prediction was silently scrambled.**
+   `dashbox_ml/inference/city_engine.py` and `multi_model.py` rebuilt each model's
+   feature list from the importance-sorted `*_feature_importance.csv`, whose column
+   order differs from training order. LightGBM 4.6 `Booster.predict` consumes a
+   DataFrame **positionally** (does NOT realign by name — verified empirically:
+   scrambled order → ±12.66 vs ground truth). Confirmed on real artifacts
+   (`models/amsterdam/...`): `feature_name()` and the CSV share the same 89-feature
+   SET but a different ORDER. All 51 cities × 8 models affected. Not caught because
+   `test_city_inference_vs_old_multimodel` compared the two buggy paths against each
+   other; the legacy `engine.py:61` always did it right via `feature_name()`.
+2. **D38 — MEDIUM — `market_implied_entropy` (D26) leaked into outcome models.**
+   The D4 price firewall is a denylist; this mid-price-derived feature was never
+   added to `contract_price`, so it reached m1/m6/m7 (confirmed present in their
+   feature lists), partially circularising the edge. Every other price column was
+   correctly excluded — lone hole.
+
+### Changes (files)
+
+- `dashbox_ml/inference/city_engine.py` — features now from `model_obj.feature_name()`
+  (training order), CSV only as fallback.
+- `dashbox_ml/inference/multi_model.py` — same fix.
+- `dashbox_ml/training/feature_policy.py` — added `market_implied_entropy` to the
+  `contract_price` firewall set.
+- `tests/test_inference_percity.py` — new `test_inference_feeds_features_in_training_order`
+  regression guard (pins inference to `booster.predict(df[feature_name()])` ground
+  truth + a self-check that CSV order genuinely differs).
+- `tests/test_d4_feature_policy.py` — membership snapshot updated for D38.
+- `docs/DEVELOPER_DEBT.md` — D37 + D38 entries; two summary bullets in Done section.
+
+### Verification
+
+- Empirical: LightGBM positional-predict confirmed (`lightgbm 4.6.0`); fix verified —
+  `bundle["features"] == booster.feature_name()` True; firewall `banned_columns(
+  price_exogenous=True)` now contains `market_implied_entropy`.
+- Targeted: `pytest tests/test_inference_percity.py tests/test_d4_feature_policy.py
+  tests/test_d10_pipeline_smoke.py` → **19 passed**.
+- Full suite: `pytest -q` → **487 passed**, 0 failed (~132 s).
+
+### Debt / Status
+
+- **D37 RESOLVED** (CRITICAL, code + regression test). Action for operator: re-run
+  inference — no retrain needed, existing models were always correct.
+- **D38 RESOLVED** (firewall policy + test). Takes effect on next (re)train.
+- **Flagged, not changed:** `forecast_hourly` join uses `EXTRACT(HOUR FROM
+  t.timestamp)` (UTC) = `fh.hour`. If the VPS collector writes `hour` in local time,
+  the `fc_hourly_*` features join the wrong hour (noisy, not leaky, not a crash).
+  Verify the collector's hour convention before touching the join — left untouched
+  deliberately.
+
+### Process note
+
+Audit role mandates report-only; source edits here were made after the user
+acknowledged and accepted them mid-session, then explicitly asked for the
+developer-role documentation pass (this entry + DEVELOPER_DEBT). No commit/push
+performed — awaiting explicit instruction per both role contracts.
+
 ## 2026-05-28: 🛑 D35 — CityTrainer no-op run wiped 51/51 registry.json (inference-breaking)
 
 **By:** AI Dev (Claude Opus 4.7 / Claude Code), auditor + developer role,

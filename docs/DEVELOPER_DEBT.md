@@ -2020,8 +2020,113 @@ The remaining 6 surviving rows in the same window are `source='trade'`, which cl
 ---
 
 
+## D37 — Per-city inference fed feature columns in IMPORTANCE order, not TRAINING order → every prediction silently scrambled 🟢 RESOLVED (2026-05-30)
+
+**Severity: CRITICAL.** Every per-city inference call (all 51 cities, all 8 models) produced numerically meaningless predictions. Not a crash, not a NaN — wrong numbers that look plausible. Surfaced during the 2026-05-30 end-to-end audit.
+
+**Symptom.** None visible to the operator. The pipeline runs, `pred_*` columns populate, fusion emits decisions, tests pass. The corruption is silent because nothing downstream cross-checks a prediction against an independent ground truth, and the project is pre-D6 (no live validation of decision quality yet).
+
+**Root cause.** The Phase-5 per-city refactor reconstructs each model's feature list at load time from the on-disk `*_feature_importance.csv`:
+
+```python
+# dashbox_ml/inference/city_engine.py  (and identical in multi_model.py)
+fi_df = pd.read_csv(fi_path)
+features = fi_df["feature"].tolist()          # ← order = importance-DESC
+...
+X = df[features]                              # columns in importance order
+model.predict(X)
+```
+
+But that CSV is written sorted by gain importance:
+
+```python
+# dashbox_ml/training/trainer.py:551
+self.feature_importance = pd.DataFrame({...}).sort_values("importance", ascending=False)
+```
+
+so its column order differs from the order the model was trained in (which is the DataFrame-column order captured in `booster.feature_name()`). **LightGBM 4.6 `Booster.predict` consumes a DataFrame POSITIONALLY — it does NOT realign columns by name.** Verified empirically:
+
+```text
+lightgbm 4.6.0
+train order   : ['a','b','c','d']
+scrambled cols: ['d','b','a','c']
+predict realigns by NAME?  False
+max abs diff (scrambled vs correct): 12.66    # signal range ≈ a few units
+```
+
+Confirmed on real artifacts (`models/amsterdam/m1_temp_regression.pkl`):
+
+```text
+booster.feature_name()[:6] : ['bin','total_bins','obs_temp','obs_humidity','obs_wind_kph','obs_apparent_temp_c']
+feature_importance.csv[:6] : ['bin','day_of_year_sin','bin_normalized','fc_ecmwf_peak','obs_pressure','fc_gfs_peak']
+ORDERS MATCH?  False    (same 89-feature SET, different ORDER)
+```
+
+Each feature value was therefore handed to the wrong tree split → every `pred_temp`, `pred_*_prob`, `pred_*_class` was garbage.
+
+**Why no test caught it.**
+- `tests/test_inference_percity.py::test_city_inference_vs_old_multimodel` compared `CityInferenceEngine` against `MultiModelInference` — but **both** paths shared the identical CSV-order bug, so they agreed with each other while both being wrong.
+- `tests/test_d10_pipeline_smoke.py` reads the CSV only as a `set(...)` (leak-column audit), never asserting order.
+- The smoke models are tiny/synthetic, so a scrambled prediction still "looks like a number".
+
+The legacy global `InferenceEngine` (`dashbox_ml/inference/engine.py:61`) did it correctly all along — `self.feature_cols = self.model.feature_name()` — so the per-city refactor was a regression against a known-good pattern.
+
+**Fix applied (2026-05-30).** In both `dashbox_ml/inference/city_engine.py::_load_models` and `dashbox_ml/inference/multi_model.py::_load_registry`, derive the feature list from `model_obj.feature_name()` (authoritative training order), falling back to the CSV only if the booster exposes no feature names. Mirrors the proven legacy path.
+
+```python
+features = []
+try:
+    features = list(model_obj.feature_name())
+except Exception:
+    features = []
+if not features:                       # last-resort fallback only
+    ...read CSV...
+```
+
+**No retrain required** — the `.pkl` artifacts were always correct; only the inference-time column ordering was wrong. Re-running inference with the fix immediately yields valid predictions for the existing 305 models.
+
+**Tests.**
+- `tests/test_inference_percity.py::test_inference_feeds_features_in_training_order` — **new regression guard**. Asserts (1) `bundle["features"] == booster.feature_name()`, (2) `engine.predict(...)` byte-matches `booster.predict(df[booster.feature_name()])` ground truth, and (3) a self-check that the importance-CSV order genuinely differs from training order (so the test has teeth and can detect the bug).
+- `tests/test_d4_feature_policy.py` membership snapshot updated for the D38 change below.
+
+**Verification (2026-05-30).** Targeted `pytest tests/test_inference_percity.py tests/test_d4_feature_policy.py tests/test_d10_pipeline_smoke.py` → **19/19 passed**. Full suite → **487 passed** (0 failed).
+
+**Out-of-scope (deferred).** The `*_feature_importance.csv` is now used purely for importance reporting (`importance_tracker.py`), not as a feature-order source of truth. A stronger contract would persist the explicit ordered feature list alongside the model (e.g. in the registry entry) so inference never has to introspect the booster — minor hardening, not required to close D37.
+
+---
+
+
+## D38 — `market_implied_entropy` (D26) leaked into price-exogenous outcome models (m1/m6/m7) 🟢 RESOLVED (2026-05-30)
+
+**Severity: MEDIUM.** A contract-price-derived feature reached the three models that must never see the contract's own price, partially circularising `gross_edge = model_prob − market_prob` (EEE doc 785-797 / D4 firewall).
+
+**Root cause.** The D4 firewall (`dashbox_ml/training/feature_policy.py`) enforces the price firewall by a **denylist** (`contract_price` column set). When D26 added `market_implied_entropy` — the Shannon entropy of the bins' mid-price-implied probability distribution, a pure function of `mid_price` across bins — the column was **not** added to that set. Its D26 sibling `market_implied_vol` (and `volume_proxy`) *were* listed, so the omission was an oversight, not a design choice. Because the firewall is exclusion-based, any price-derived feature not explicitly listed silently passes to outcome models.
+
+**Confirmation.** Inspecting the trained outcome models' feature lists:
+
+```text
+m1_temp_regression : market_implied_entropy PRESENT
+m6_is_winning      : market_implied_entropy PRESENT
+m7_is_impossible   : market_implied_entropy PRESENT
+```
+
+Every *other* price column (`mid_price`, `spread`, `best_bid`, `volume_proxy`, `market_implied_vol`, …) was correctly absent — `market_implied_entropy` was the lone hole.
+
+**Fix applied (2026-05-30).** Added `"market_implied_entropy"` to `FEATURE_GROUPS["contract_price"]["columns"]` in `feature_policy.py`. The centralised tripwire (`assert_no_banned`) now excludes it from every price-exogenous (`outcome`) model; it remains available to the return/microstructure models (m3/m4/m5/m8) where price is a legitimate input.
+
+**Takes effect on next retrain.** The currently-saved m1/m6/m7 artifacts still carry the column baked in. Since training naturally re-runs as data accrues toward D6, no forced retrain is mandated, but a `--force` retrain will purge it immediately if desired.
+
+**Tests.** `tests/test_d4_feature_policy.py::test_membership_unchanged_behaviour_preserving` snapshot updated to include `market_implied_entropy` in the expected `PRICE_FEATURE_COLS` set (documents the corrected, audited membership). Full suite **487 passed**.
+
+**Note on impact.** Entropy is a market-level aggregate, not the row's own bin price, so the circularity is weaker than feeding raw `mid_price`. But the firewall's contract is binary — an outcome model sees zero contract-price information — and this restores that invariant.
+
+---
+
+
 ## Done / implemented (kept for traceability)
 
+- ✅ **D38** `market_implied_entropy` (a D26 mid-price-derived feature) was missing from the D4 `contract_price` firewall denylist and leaked into the price-exogenous outcome models m1/m6/m7, partially circularising `gross_edge = model_prob − market_prob`. Fix: added the column to `FEATURE_GROUPS["contract_price"]`; the centralised tripwire now excludes it for outcome models while keeping it for return models (m3/m4/m5/m8). Takes effect on next retrain. Membership snapshot test updated. (2026-05-30 audit)
+- ✅ **D37** **CRITICAL** — per-city inference (`city_engine.py`, `multi_model.py`) reconstructed each model's feature list from the importance-sorted `*_feature_importance.csv`, a different column order than training; LightGBM 4.6 predicts positionally (does NOT realign by name), so every per-city prediction across 51 cities × 8 models was silently scrambled (verified: ±12.66 vs ground truth). The two inference paths agreed with each other (both buggy) so the comparison test never caught it; the legacy `engine.py` used `feature_name()` correctly. Fix: derive features from `model.feature_name()` in both paths (CSV fallback only). No retrain needed — existing artifacts were always correct; re-run inference. New regression test pins inference output to `booster.predict(df[feature_name()])` ground truth. (2026-05-30 audit)
 - ✅ **D36** post-D35 VPS-state audit (2026-05-29) surfaced two operator-visible metric anomalies — mexico-city's 6.8 % label yield (vs 24-33 % cluster) and São Paulo's 2 h 38 min feature lag (vs 0-65 s for Asian/European cities) — and traced both to **correct behaviour of the D33 canonical-quote-row filter**: a single-bin level-event storm (mexico-city bin 18, 2026-05-25, 23k events from a market-maker bot) and post-resolution single-side / penny-bid partials on early-resolving markets respectively. No code change required; entry exists so future operators can match the symptom and skip the phantom-bug investigation. Optional monitoring tweaks (canonical-only yield denominator, `resolution_lag_minutes` registry field) noted for later.
 - ✅ **D35** `CityTrainer.train_all()` no-op runs (force=False, all models already on disk) silently wiped all 51 per-city `registry.json` files to `{}`, breaking inference (which iterates the registry to discover models). Compounded by invisible worker logs on Windows spawn (`logger.info("already exists, skipping")` dropped) and a misleading `WARN: No models trained` summary that hid the no-op success. Fix: merge with prior registry (only write when there are new entries OR file is missing), `basicConfig` inside worker so per-model decisions are visible, orchestrator now distinguishes `trained / up_to_date / insufficient / failed / crashed`. New regression test asserts no-op byte-preserves on-disk registry. Restored 305 models / 51 registries via `--force` retrain.
 - ✅ **D31** Seven cities flagged as bin-layout-mixed by the initial small-sample audit resolved 2026-05-24: domain operator verified all 7 cities (helsinki, jeddah, mexico-city, qingdao, seoul, taipei, tokyo LOW) use Celsius markets; the 2-7 °C residuals are forecast/station noise + bin-label offsets, not unit mismatches. `_MEDIAN_RESIDUAL_TOL` recalibrated 2.0 → 12.0 °C; `mixed` cohort now empty; `excluded_cities: []`; mechanism retained as safety net via the lockstep test invariant.

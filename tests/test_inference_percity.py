@@ -135,6 +135,71 @@ def test_city_inference_vs_old_multimodel():
             )
 
 
+def test_inference_feeds_features_in_training_order():
+    """Regression guard (audit 2026-05-30): inference MUST feed feature
+    columns in the model's TRAINING order.
+
+    LightGBM predicts POSITIONALLY — it does not realign a DataFrame's
+    columns by name. The bundle's feature list was previously read from the
+    importance-sorted *_feature_importance.csv (a DIFFERENT order than
+    training), which silently scrambled every prediction. This test pins the
+    contract two ways:
+      1. bundle['features'] == booster.feature_name()
+      2. engine.predict(...) == booster.predict(df[booster.feature_name()])
+         (ground truth), and is NOT equal to the importance-sorted-order
+         prediction whenever the two orders differ.
+    """
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = Path(tmpdir)
+        paths = _build_full_pipeline(tmpdir, "testcity", n_ticks=300)
+        df = pd.read_parquet(paths["feature_dir"] / "testcity_features.parquet").head(40)
+
+        engine = CityInferenceEngine("testcity", paths["model_dir"])
+        models = engine._load_models()
+
+        # Use the regression model (m1) — scalar output is easy to compare.
+        reg_name = next(
+            (n for n, b in models.items() if b["model_type"] == "regression"), None
+        )
+        assert reg_name is not None, "no regression model trained"
+        bundle = models[reg_name]
+        booster = bundle["model"]
+        train_order = booster.feature_name()
+
+        # 1. Bundle features must be exactly the training order.
+        assert bundle["features"] == train_order, (
+            "inference feature order drifted from booster.feature_name()"
+        )
+
+        # 2. engine.predict must equal the ground-truth positional prediction.
+        pred_df = engine.predict(df)
+        Xtrue = df[train_order].copy()
+        for col in Xtrue.columns:
+            if Xtrue[col].isna().any():
+                Xtrue[col] = Xtrue[col].fillna(bundle["imputation"].get(col, 0.0))
+        ground_truth = booster.predict(Xtrue)
+        np.testing.assert_allclose(
+            pred_df[f"pred_{reg_name}"].values, ground_truth, rtol=0, atol=1e-9
+        )
+
+        # 3. Sanity: if the importance CSV order differs from training order,
+        #    feeding that order would give a DIFFERENT (wrong) answer — proving
+        #    the test has teeth.
+        fi = pd.read_csv(
+            paths["model_dir"] / "testcity" / f"{reg_name}_feature_importance.csv"
+        )
+        csv_order = fi["feature"].tolist()
+        if csv_order != train_order:
+            Xwrong = df[csv_order].copy()
+            for col in Xwrong.columns:
+                if Xwrong[col].isna().any():
+                    Xwrong[col] = Xwrong[col].fillna(bundle["imputation"].get(col, 0.0))
+            wrong = booster.predict(Xwrong)
+            assert not np.allclose(ground_truth, wrong), (
+                "csv-order == train-order by luck; test cannot detect the bug"
+            )
+
+
 def test_inference_dispatcher_missing_city():
     """Dispatcher should handle missing city models gracefully."""
     with tempfile.TemporaryDirectory() as tmpdir:

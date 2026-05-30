@@ -107,6 +107,8 @@ Each step lands behind the **D10** test once D10 exists, so do D10 first.
 | 6 | **D5** ✅ | fusion records `corr(model_prob, market_prob)` on the live decision set (signal_breakdown.json), loud-warns ≥ `market_corr_warn`, opt-in `suppress_on_market_corr`. **DONE — 3/3 + regression.** | done |
 | 7 | **D21** ✅ | `model_guard.py`: empty path registry bypass validation fix (using `is_file()` + empty string checks) and new unit test. **DONE — 10/10 model guard tests green.** | done |
 | 8 | **D22** ✅ | `fusion.py`: EEE `net_edge` unit mix spread correction (subtracting absolute spread `ba - bb` instead of percentage spread ratio). **DONE — 11/11 + D14 cost parity tests green.** | done |
+| 9 | **D37** ✅ | **CRITICAL (2026-05-30 audit).** Per-city inference (`city_engine.py`, `multi_model.py`) loaded feature order from the importance-sorted CSV, not training order → LightGBM positional predict scrambled all 51×8 predictions. Fix: features from `model.feature_name()`; new regression test pins inference to ground truth. **DONE — 19/19 targeted + 487 full.** No retrain needed (re-run inference). | done |
+| 10 | **D38** ✅ | **(2026-05-30 audit).** `market_implied_entropy` (D26) missing from the D4 `contract_price` firewall denylist → leaked into outcome models m1/m6/m7. Fix: added to `FEATURE_GROUPS["contract_price"]`; membership snapshot test updated. **DONE — full suite green.** Effective on next retrain. | done |
 
 **Phase 1 exit:** `pytest` (D10) green; cost stack identical
 inference≡backtest; registry safe; 51/51 cities ingest; corr recorded

@@ -78,6 +78,12 @@ FEATURE_GROUPS: Dict[str, Dict] = {
             "book_imbalance", "bid_ask_ratio", "price_velocity_1h",
             "price_volatility_1h", "price_mean_1h", "price_acceleration",
             "market_implied_vol", "volume_proxy", "price_vs_fc",
+            # market_implied_entropy (D26): Shannon entropy of the bins'
+            # mid-price-implied probability distribution. Pure function of the
+            # contract prices → circular edge for an outcome/model_prob model,
+            # same rationale as market_implied_vol/volume_proxy. (Audit
+            # 2026-05-30: was missing from this set and leaked into m1/m6/m7.)
+            "market_implied_entropy",
             "price_vs_obs", "obs_vel_x_price_vel", "fc_disagreement_x_spread",
             "best_bid", "best_ask", "bid_depth", "ask_depth",
             # Orderbook-state flags (replaces D25 hard spread filter; see

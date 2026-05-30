@@ -40,6 +40,10 @@ def test_membership_unchanged_behaviour_preserving():
         # D25-rollback orderbook-state flags
         "is_floor_bid", "is_ceiling_ask", "is_dead_quote",
         "is_zero_spread", "is_wide_spread",
+        # Audit 2026-05-30: market_implied_entropy (D26) is a pure function of
+        # the bins' mid-prices → contract-price group; was leaking into the
+        # price-exogenous outcome models (m1/m6/m7) before this fix.
+        "market_implied_entropy",
     }
     assert fp.PRICE_EXOGENOUS_MODELS == {
         "m1_temp_regression", "m2_winning_bin",
